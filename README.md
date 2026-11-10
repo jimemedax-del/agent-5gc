@@ -5,7 +5,7 @@
 
 **集群可视化入口：** 在仓库根目录运行 `python scripts/start-cluster-dashboard.py`，独立后台启动后打开 <http://127.0.0.1:8765>。本地页面通过现有 SSH 读取 VM1，展示真实节点/Pod、业务路径、服务绑定、资源与健康检查；“流量实验”面板提供受控 TCP 参数配置、并发发流、停止与分段结果。运行方式和观测边界见[可视化观测台](docs/07-three-node-topology-and-acceptance.md#集群可视化观测台)。它是独立观测支撑；Agent F2 保留资源只读工具，F3a 已通过独立 CLI 接入一次受控实网事务。
 
-**kubectl-ai初步接入已通过。** 2026-11-10使用本机v0.0.31与`deepseek-chat`，独立实验kubeconfig指向本项目三节点集群。CLI两项、原生Web两项只读检查均通过，网页入口为<http://127.0.0.1:8888>。配置、重启方式、证据与CNF/MCP后续范围见[接入预检](docs/agent-development.md#12-kubectl-ai-三节点集群接入预检)。
+**5GC智能体已融入原观测台。** 统一入口为 <http://127.0.0.1:8765/#agent>，保留原样式并提供中文对话、会话管理、实时工具过程和本次操作确认。Dashboard 内置 kubectl-ai v0.0.31，使用 `deepseek-chat` 访问本项目三节点集群。会话随智能体进程存活，CNF 领域 MCP 工具仍待接入。配置与验收见[前端融合](docs/agent-development.md#123-5gc智能体与原观测台融合)。
 
 ## 当前路线与阶段
 

@@ -10,10 +10,11 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from .model import build
 from .traffic import Traffic
+from services.cnf_agent.dashboard_backend import Backend, SESSION_ID
 
 ROOT = Path(__file__).resolve().parent
 
@@ -35,6 +36,7 @@ class Store:
         self.completed_attempt = 0
         self.started_at = dt.datetime.now(dt.timezone.utc).isoformat()
         self.traffic = Traffic(self)
+        self.agent = Backend(enabled=source != 'replay')
 
     def collect(self):
         with self.lock:
@@ -139,6 +141,36 @@ def handler(store, port):
             if not self.permitted():
                 return self.send(403, {'error': '仅允许本机同源访问'})
             path = urlsplit(self.path).path
+            if path == '/api/agent/state':
+                return self.send(200, store.agent.state())
+            if path == '/api/agent/sessions':
+                try:
+                    return self.send(200, {'sessions': store.agent.sessions(), 'instance': store.agent.instance})
+                except (OSError, ValueError, RuntimeError):
+                    return self.send(503, {'error': '智能体尚未连接，请先连接服务。'})
+            match = re.fullmatch(r'/api/agent/sessions/(' + SESSION_ID + r')/stream', path)
+            if match:
+                query = parse_qs(urlsplit(self.path).query)
+                try:
+                    upstream = store.agent.open_stream(match[1], query.get('instance', [''])[0])
+                except (OSError, ValueError, RuntimeError):
+                    return self.send(409, {'error': '会话连接失败，请同步服务状态后重试。'})
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('X-Content-Type-Options', 'nosniff')
+                self.end_headers()
+                try:
+                    with upstream:
+                        while True:
+                            line = upstream.readline(4 * 1024 * 1024)
+                            if not line:
+                                break
+                            self.wfile.write(line)
+                            self.wfile.flush()
+                except (OSError, TimeoutError):
+                    pass
+                return
             if path == '/api/traffic':
                 return self.send(200, store.traffic.state())
             match = re.fullmatch(r'/api/traffic/([a-f0-9]{32})/report', path)
@@ -151,7 +183,7 @@ def handler(store, port):
                 return self.send(200, store.state(), download=path == '/api/export')
             if path == '/healthz':
                 return self.send(200, {'status': 'ok', 'meaning': '页面服务存活；集群状态请查询 /api/state'})
-            allowed = {'/': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css', '/favicon.svg': 'favicon.svg', '/traffic.js':'traffic.js','/traffic.css':'traffic.css'}
+            allowed = {'/': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css', '/favicon.svg': 'favicon.svg', '/traffic.js':'traffic.js','/traffic.css':'traffic.css', '/agent.js': 'agent.js', '/agent.css': 'agent.css'}
             if path not in allowed:
                 return self.send(404, {'error': '资源不存在'})
             file = ROOT / 'web' / allowed[path]
@@ -162,6 +194,33 @@ def handler(store, port):
             if not self.permitted():
                 return self.send(403, {'error': '仅允许本机同源访问'})
             path = urlsplit(self.path).path
+            if path.startswith('/api/agent/'):
+                action = path.removeprefix('/api/agent/')
+                if action not in ('start', 'create', 'send', 'choose', 'rename', 'delete'):
+                    return self.send(404, {'error': '操作不存在'})
+                if self.headers.get('Sec-Fetch-Site') not in (None, 'same-origin', 'none') or self.headers.get('X-Agent-Token') != store.agent.token:
+                    return self.send(403, {'error': '请从本机观测台重新加载后操作。'})
+                try:
+                    if self.headers.get('Content-Type', '').split(';')[0] != 'application/json' or self.headers.get('Transfer-Encoding'):
+                        raise ValueError('此接口仅接受有限长度的 JSON 请求。')
+                    length = int(self.headers.get('Content-Length', '0'))
+                    if not 1 <= length <= 40000:
+                        raise ValueError('请求长度必须在 1–40000 字节内。')
+                    self.connection.settimeout(5)
+                    value = json.loads(self.rfile.read(length))
+                    if action == 'start':
+                        if value != {}:
+                            raise ValueError('连接服务不接受额外参数。')
+                        result = store.agent.start()
+                    else:
+                        result = store.agent.mutate(action, value)
+                    return self.send(200, result)
+                except (ValueError, UnicodeDecodeError, TypeError):
+                    return self.send(400, {'error': '请求参数无效，请重新加载页面并检查输入。'})
+                except RuntimeError as exc:
+                    return self.send(409, {'error': str(exc)[:500]})
+                except (OSError, subprocess.TimeoutExpired):
+                    return self.send(503, {'error': '本机配置或连接不可用，请检查模型配置、集群与 SSH 转发。'})
             if path.startswith('/api/traffic'):
                 if path not in ('/api/traffic/start','/api/traffic/stop'):
                     return self.send(404, {'error':'操作不存在'})
@@ -225,6 +284,7 @@ def main():
         pass
     finally:
         store.stop.set()
+        store.agent.close()
         store.traffic.shutdown.set()
         store.traffic.wake.set()
         store.wake.set()

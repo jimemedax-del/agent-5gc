@@ -146,7 +146,7 @@ function toast(text) {
   toastTimer = setTimeout(() => $("#toast").classList.add("hidden"), 4500);
 }
 function switchView(name) {
-  if (!["overview", "topology", "traffic", "resources", "health", "guide"].includes(name))
+  if (!["overview", "topology", "traffic", "agent", "resources", "health", "guide"].includes(name))
     name = "overview";
   view = name;
   $$(".view").forEach((e) =>
@@ -156,6 +156,7 @@ function switchView(name) {
     e.classList.toggle("active", e.dataset.view === name),
   );
   const titles = {
+    agent: ["让需求，与网络对话", "向5GC智能体提问，查看工具调用与真实结果，逐步确认每一次操作。", "5GC智能体"],
     traffic: ["让流量，按需出发", "配置一次真实传输，观察路径、方向与结果。", "流量实验"],
     overview: [
       "把网络，看清楚",

@@ -495,3 +495,34 @@ $env:OPENAI_ENDPOINT = "https://api.deepseek.com/v1"
 CLI两项、Web两项均通过，合计五次Agent工具调用。测试开始前gNB已有1次重启，测试结束时仍为1次。本次网络状态结论限于Kubernetes观测，UE会话、业务收包及QoS需要各自的业务验收证据。
 
 证据集中于[初步验收汇总](../results/20261110-kubectl-ai-cluster-smoke/acceptance.json)，包含CLI原始输出、Web最终消息与SSE事件、前后现场快照及配置身份核对。后续可先用已测试的会话/消息/SSE接口接自定义前端，再将现有CNF接口封装为MCP工具，验收工具发现、参数绑定、操作编号和真实结果反馈。当前阶段仍为R2.S5。
+
+### 12.3 5GC智能体与原观测台融合
+
+2026-11-10将原版 Web 的会话、消息、实时事件和确认功能接入原 Dashboard，侧栏名称统一为“5GC智能体”。沿用深蓝导航、浅色卡片和青绿色点缀，界面主要使用中文。统一入口为 <http://127.0.0.1:8765/#agent>。首次打开点击“连接智能体”，随后可以新建会话、输入问题或点击示例填入问题。回车发送，Shift + Enter 换行。
+
+**运行分工**
+
+- 页面位于 `services/cluster_dashboard/web/agent.{js,css}`，由原页面直接加载。原总览、拓扑、流量、资源、健康与导览继续共用一个入口。
+- `services/cnf_agent/dashboard_backend.py` 管理本地 kubectl-ai 子进程、集群预检、会话和请求去重，`prompts/dashboard.txt` 定义中文角色与能力说明。Dashboard HTTP 层提供同源 `/api/agent/` 适配及 SSE 转发。
+- 已复制 Windows amd64 的 v0.0.31 至 `services/cluster_dashboard/bin/kubectl-ai.exe`，随附 Apache 2.0 许可及 `kubectl-ai.version.json`。文件为 80,403,968 字节，SHA256 为 `b07135e62243f06192fe13140c3e4b60e8ad6d9b68753d5418d81814b1762c81`，与原可执行文件一致。
+- 启动入口继续使用 `python scripts/start-cluster-dashboard.py`，智能体在点击连接时启动。内部 Web 端口由本机动态分配，用户始终访问 8765。前台正常退出时同步结束智能体子进程。已有 8888 原版预检实例独立保留。
+
+**本机配置**
+
+本机模型设置存放在 Git 忽略的 `.work/cluster-dashboard/agent.local.json`，仅当前用户与 SYSTEM 可读写。字段为 `api_key`、`endpoint`、`model`、`kubeconfig`。当前使用 `https://api.deepseek.com/v1`、`deepseek-chat` 与 `C:\Users\LHM\.kube\kubectl-ai-free5gc.yaml`。也可在启动 Dashboard 前设置 `OPENAI_API_KEY`、`OPENAI_ENDPOINT`，这两个环境变量优先于私有文件。网页配置区显示模型名和目标集群，模型凭证通过子进程环境提供，HTTP trace 定向到 `NUL`。
+
+连接前要求本机 `kubectl` 可用、kubeconfig 当前上下文为 `free5gc-3node`，并实际核对三节点名称。16443 的 SSH 转发继续按 §12.1 建立。缺少配置或集群不可达时，页面显示连接错误。运行元数据和本机日志位于 `.work/cluster-dashboard/agent/`。运行中的配置变更在下次启动智能体时生效，页面模型名以实际启动实例为准。当前附带 Windows 可执行文件，其他系统运行需准备对应平台程序并适配路径。
+
+**交互与执行边界**
+
+- 会话支持新建、切换、重命名和结束后删除。实时展示模型回复、工具命令与原始输出，模型文本先转义再渲染有限 Markdown。SSE 断开后重新同步原会话，草稿保留，消息不会自动重发。
+- 写接口检查本机同源、进程令牌、有限长度 JSON、明确字段及实例编号。每个逻辑请求带独立编号，重复编号返回原结果；结果不明时提示同步原会话。会话未完成时拒绝追加消息，确认绑定当前审批消息，防止旧确认或重复确认再次执行。
+- 保持 `--skip-permissions=false`。前端确认仅开放“同意本次”和“拒绝”，映射上游 1/3。上游按命令类别判断是否需要审批，仍使用现有集群凭证权限。此层审批与此前 CNF 工具的事务校验各有职责。
+- 页面刷新和同进程重连保留会话。当前使用 memory 会话，智能体重启后历史清空，旧实例请求失效。Dashboard 被强制结束时，独立原生子进程可能仍存活，应根据元数据核对进程后清理；正常前台退出执行子进程收尾。
+- 当前页面接入原生集群工具。已有 Python CNF 规划、执行、测量反馈应用仍通过原入口运行。后续开发为领域 MCP 工具接入及事务验收，完整 R2.S5 按总路线继续推进。
+
+**验证与证据**
+
+实际浏览器中使用真实模型查询三节点状态，再在同一会话定位 UPF；结果与现场一致。新建/切换/重命名/删除、刷新恢复、原有七个页面导航和 390px 窄屏检查通过。实际触发命名空间创建的原生审批后点击拒绝，现场确认测试命名空间不存在。断线重连、草稿和文本注入检查单独留证。35 个已观测 Pod 的 UID、阶段、就绪与重启数前后一致。最终自动回归 492 项，491 项通过，1 项真实 Helm 条件跳过，包含 15 项本次适配回归。具体现场核对与源码版本见[融合验收汇总](../results/20261110-dashboard-5gc-agent/acceptance.json)。
+
+首轮审批测试中，模型先用文字请求确认，尚未触发工具审批，浏览器等待超时。第二轮发现上游接收新消息时短暂保留上一轮 `done` 状态，已补齐前后端待处理判断及回归用例。旧尝试与修复后的完整浏览器验收分别保留，见[最终页面验收](../results/20261110-dashboard-5gc-agent/browser-final/browser.json)与[断线及渲染检查](../results/20261110-dashboard-5gc-agent/reconnect-and-render-final.json)。

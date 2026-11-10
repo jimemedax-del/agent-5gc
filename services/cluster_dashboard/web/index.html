@@ -8,8 +8,10 @@
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/traffic.css" />
+    <link rel="stylesheet" href="/agent.css" />
     <script src="/app.js" defer></script>
     <script src="/traffic.js" defer></script>
+    <script src="/agent.js" defer></script>
   </head>
   <body>
     <a class="skip" href="#main">跳转至主要内容</a>
@@ -35,6 +37,9 @@
         </button>
         <button class="nav-item" data-view="traffic">
           <span data-icon="activity"></span>流量实验<span class="nav-live-dot" id="traffic-nav-dot" hidden></span>
+        </button>
+        <button class="nav-item" data-view="agent">
+          <span data-icon="chip"></span>5GC智能体
         </button>
         <button class="nav-item" data-view="resources">
           <span data-icon="box"></span>资源清单<span
@@ -357,6 +362,31 @@
           </section>
           <div class="traffic-footnote"><span data-icon="info"></span><p>本面板执行固定 TCP 测试，不修改部署、队列或策略。拓扑约每 15 秒更新；橙色为端点活动关联，绿色为代理计数实测。分段重连有短暂空档，结果不等同于连续连接稳定性或 QoS 保障。</p></div>
         </section>
+        <section id="agent-view" class="view" aria-label="5GC智能体">
+          <div class="agent-context panel">
+            <div class="agent-identity"><span class="agent-emblem" data-icon="chip"></span><div><strong>5GC智能体</strong><small>理解问题 · 查询现场 · 解释结果</small></div></div>
+            <div class="agent-context-item"><small>目标集群</small><strong id="agent-cluster">free5gc-3node</strong></div>
+            <div class="agent-context-item"><small>推理模型</small><strong id="agent-model">加载中</strong></div>
+            <button type="button" class="button" id="agent-connect"><span data-icon="refresh"></span>连接智能体</button>
+          </div>
+          <div class="agent-layout">
+            <aside class="panel agent-sessions" aria-label="智能体会话">
+              <header><h2>我的会话</h2><button type="button" class="agent-small-button" id="agent-new">＋ 新建</button></header>
+              <div id="agent-session-list"><p class="agent-muted">连接后开始对话</p></div>
+              <div class="agent-session-note"><span data-icon="info"></span><p>刷新页面可继续当前会话。智能体服务重启后，会话历史会清空。</p></div>
+            </aside>
+            <section class="panel agent-chat" aria-label="对话工作区">
+              <header class="agent-chat-header"><div><h2 id="agent-session-title">开始一次网络对话</h2><span id="agent-status" role="status">等待连接</span></div><div class="agent-session-actions"><button type="button" class="agent-small-button" id="agent-rename">重命名</button><button type="button" class="agent-small-button" id="agent-delete">删除</button></div></header>
+              <div class="agent-messages" id="agent-messages" aria-label="对话记录" aria-live="polite">
+                <div class="agent-welcome"><span class="agent-welcome-mark" data-icon="chip"></span><span class="eyebrow">5GC智能体</span><h2>从一个问题，了解这张网</h2><p>用自然语言提问，查看真实查询过程和现场结果。</p><div class="agent-suggestions"><button type="button" data-agent-example="请实际只读查询当前集群的全部节点，列出名称、Ready状态和总数。">集群现在运行得怎么样？<small>检查三个节点的实际状态 ↗</small></button><button type="button" data-agent-example="请实际只读查询free5gc命名空间的Pod，告诉我UPF在哪个节点，是否就绪。">UPF 部署在哪里？<small>定位网元与承载节点 ↗</small></button><button type="button" data-agent-example="请实际只读查询free5gc命名空间的Pod，汇总未就绪的Pod和已有重启记录。不要修改资源。">有哪些网元需要关注？<small>核对就绪状态与重启记录 ↗</small></button></div></div>
+              </div>
+              <div id="agent-alert" class="agent-alert" role="alert" hidden></div>
+              <form class="agent-composer" id="agent-form"><label class="sr-only" for="agent-input">向5GC智能体提问</label><textarea id="agent-input" rows="3" maxlength="8000" placeholder="描述你想查询的问题，例如：检查核心网的运行状态……" disabled></textarea><div class="agent-composer-footer"><span>Enter 发送 · Shift + Enter 换行</span><button class="button primary" type="submit" id="agent-send" disabled><span data-icon="arrow"></span>发送</button></div></form>
+            </section>
+          </div>
+          <div class="agent-scope"><span data-icon="shield"></span><p>当前接入 kubectl-ai 集群工具，修改操作按需确认。CNF 规划、带宽事务和测量反馈工具仍待接入。集群状态与业务 QoS 分别验证。</p></div>
+          <dialog id="agent-dialog" class="agent-dialog"><form method="dialog"><h2 id="agent-dialog-title">编辑会话</h2><p id="agent-dialog-description"></p><label for="agent-dialog-name" class="sr-only">会话名称</label><input id="agent-dialog-name" maxlength="80"/><div><button class="button" value="cancel">取消</button><button class="button primary" id="agent-dialog-confirm" value="confirm">确认</button></div></form></dialog>
+        </section>
         <section id="guide-view" class="view" aria-label="系统导览">
           <div class="guide-hero panel">
             <span class="eyebrow">HOW THE SYSTEM WORKS</span>
@@ -374,8 +404,8 @@
               <strong>当前能力边界</strong>
               <p>
                 端口分类、代理转发、受控引导和容器 tc
-                带宽实验已有验证；自主业务识别、原生 5G QoS、动态编排与 Agent
-                尚未完成。此页面提供观测和解释，不能据此推导已具备这些能力。
+                带宽实验已有验证；5GC智能体页面已接入集群查询和操作确认。
+                自主业务识别、原生 5G QoS 与完整需求驱动编排仍待完成。
               </p>
             </div>
           </div>

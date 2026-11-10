@@ -1,6 +1,6 @@
 # 三节点 Kubernetes 拓扑与阶段验收
 
-> 最后更新：2026-11-02。本文记录三节点集群、受控部署模板、可视化观测台及实际验收边界；补充精确连通性校验与节点网卡缓冲维护，不改变历史单 UE Profile 的拓扑。
+> 最后更新为 2026-11-10。本文记录三节点集群、受控部署模板、可视化观测台及实际验收边界，补充 5GC智能体的同站入口与运行关系。
 
 ## 当前结论
 
@@ -22,7 +22,7 @@
 
 ## 集群可视化观测台
 
-适用 R2 的平台观测支撑；阶段状态以[总路线](03-research-roadmap.md)为准。代码在 [`services/cluster_dashboard/`](../services/cluster_dashboard/)，与尚未实现的 Agent 应用独立。文档沿用本模块，不新增逐次开发说明。
+适用 R2 的平台观测支撑，阶段状态以[总路线](03-research-roadmap.md)为准。代码在 [`services/cluster_dashboard/`](../services/cluster_dashboard/)，Agent 应用逻辑位于 `services/cnf_agent/`。观测、受控流量和5GC智能体共用页面入口。
 
 ### 启动与使用
 
@@ -41,11 +41,14 @@ python scripts/start-cluster-dashboard.py
 | 运行总览 | 实际节点角色、IP、CPU/内存、Pod 放置数量、代理路径、计数曲线和近期事件；点击节点查看主机、内核、标签和承载资源 |
 | 网络拓扑 | 基础/双 UE 业务路径、所有 Pod 按节点放置、Service→Pod 端点绑定、控制面职责参考；支持命名空间筛选、缩放、点击详情 |
 | 流量实验 | 配置环境、UE、Core/Edge、上下行、目标发送速率与时长；预设/并发、启动/停止、分段进度、结果历史及 JSON 报告；按任务环境跳转拓扑 |
+| 5GC智能体 | 中文自然语言对话、会话管理、实际工具命令与原始结果、本次操作确认，入口为 `/#agent` |
 | 资源清单 | Pod、Service、Deployment/StatefulSet、NetworkPolicy、PVC；支持搜索、筛选与观测 JSON 导出 |
 | 健康检查 | API、节点压力、Pod Ready、副本、端点、PVC、UE 隧道、网络/代理计数和 CPU/内存采集；保留异常与未知 |
 | 系统导览 | 三节点分工、5GC 与 CNF 功能、连线证据、观测方式与能力边界 |
 
-可选参数：`--ssh-host <现有别名>`、`--port 8765`、`--interval 15`（10–300 秒）。服务仅监听本机回环地址；检查 Host/Origin，发流写接口额外检查同站请求、JSON 长度和本进程令牌。健康/刷新按钮只采集；流量实验只接受下述白名单参数，不接受任意命令、端口、IP 或配置。重复刷新合并，使用采集轮次确认完成；单轮 SSH 总超时 55 秒，失败保留旧数据并显示断连/过期提示。
+可选参数：`--ssh-host <现有别名>`、`--port 8765`、`--interval 15`（10–300 秒）。服务仅监听本机回环地址；检查 Host/Origin，发流和智能体写接口额外检查同站请求、JSON 长度和各自进程令牌。健康/刷新按钮只采集；流量实验只接受下述白名单参数，不接受任意命令、端口、IP 或配置。重复刷新合并，使用采集轮次确认完成；单轮 SSH 总超时 55 秒，失败保留旧数据并显示断连/过期提示。
+
+5GC智能体沿用同一启动入口，在页面点击“连接智能体”后启动 Dashboard 内的 kubectl-ai。观测采集使用 SSH，智能体使用本机实验 kubeconfig 与 16443 转发，两条连接分别报告状态。模型配置、程序许可、会话限制和验收统一见 [Agent §12.3](agent-development.md#123-5gc智能体与原观测台融合)。归档回放模式禁用真实智能体。
 
 也可把仓库放在 VM1，运行 `python3 scripts/cluster-dashboard.py --source local`，再从本机建立 `ssh -L 8765:127.0.0.1:8765 free5gc-vm-1`。浏览器仍访问本地地址；无需对外暴露管理端口。归档回放使用 `--source replay --snapshot-file <collect.py 的原始 JSON>`，始终标记回放，保留原时间且不生成虚构速率。页面导出的是显示模型，不作为该原始回放输入。
 
@@ -69,7 +72,7 @@ python scripts/start-cluster-dashboard.py
 - 每段不超过 45 秒，长任务自动重连；进度表示执行进度，吞吐只来自已完成 iperf3 分段，不能把中断分段记为零或成功。分段有空档，不作为连续连接稳定性验收；拓扑采样另有约 15 秒延迟。
 - 全程持有既有 `~/.work/cnf-planner-live.lock`。停止操作设置任务取消标识，并在 UE 内按本任务标识、PID 起始时间及 Pod UID 核对客户端后终止；只有清理确认后才显示终态并释放实验锁。清理未确认时保留 `unknown`，worker 持锁重试，不开放新任务。
 - 网络断连只表示状态未知，不等于任务结束。worker 被硬杀后，由重新连接的管理程序核验存活身份并尝试清理，不能保证硬杀瞬间与不经过此管理程序的外部脚本互斥；VM1 重启、原 UE Pod 身份变化等情况可能需要人工核对。面板不会为了测试自动重启任何 NF。归档回放模式禁用发流和停止真实任务。
-- 代码：[`traffic.py`](../services/cluster_dashboard/traffic.py) 提供参数与任务接口，[`traffic_remote.py`](../services/cluster_dashboard/traffic_remote.py) 负责 VM1 worker；网页为 [`traffic.js`](../services/cluster_dashboard/web/traffic.js)、[`traffic.css`](../services/cluster_dashboard/web/traffic.css)。接口仅为本机 GUI/未来受控调用提供任务能力，不等同 Agent 已开发。
+- 代码位于 [`traffic.py`](../services/cluster_dashboard/traffic.py)，提供参数与任务接口，[`traffic_remote.py`](../services/cluster_dashboard/traffic_remote.py) 负责 VM1 worker；网页为 [`traffic.js`](../services/cluster_dashboard/web/traffic.js)、[`traffic.css`](../services/cluster_dashboard/web/traffic.css)。该流量接口提供固定任务能力，智能体当前接入范围见 Agent 模块。
 
 ### 本轮验收与下一步
 
