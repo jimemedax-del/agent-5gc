@@ -1,6 +1,6 @@
 # 面向业务需求的 CNF 服务链编排
 
-> 最后更新：2026-10-23（补充 Agent 接入路径；实验结论保持）
+> 最后更新：2026-11-02（补齐 TCP 组合与持续流接口的验收边界；结果集中维护在 Agent 模块）
 > 当前恢复配置：`cnf-service-chain-v1/protected` 加 `cnf-multi-ue-v1` 双 UE 夹具、原 Session-AMBR、UPF QoS 开关为 0；A 与 B 的观测及能力边界见下文。
 > 适用路线/阶段：R2.S1—R2.S3 的历史能力与证据，以及 R2.S4—R2.S5 的任务设计和 Agent 接入契约。阶段状态统一见 [研究路线](03-research-roadmap.md#r2-当前阶段顺序)。
 
@@ -1482,7 +1482,23 @@ Agent 开发已独立到 [Agent 开发文档](agent-development.md)，应用代�
 - 组合合同与规划：需求给出业务/用户对象、明确流匹配依据、中心/边缘目的地约束和带宽目标；规划器检查依赖、参数范围、现场绑定及能力，生成后端映射与带宽控制的配置差异。先操作既有实例，不开放任意 YAML 或未验收目标。
 - 事务执行与验收：沿用锁、现场复查、操作去重、测量和恢复原则，为新适配器固定合同与判据。成对需求改变目的地或带宽目标时，同一业务路径上的配置、正确后端和实际速率应相应改变；覆盖拒绝、部分失败与恢复。先固定协议、测量窗口和允许参数，再做正式实验。
 
-以上均为开发计划。E3 的 UDP 端点绕过 Envoy，不能以其通过证明 TCP 代理路径上的动态组合生效；历史联合检查是固定配置，也不能代替新接口验收。首个组合可限定服务接入与带宽上限，最低带宽、时延和丢包要求按能力另行准入；不得把端点限速描述为通用转发 QoS CNF 或原生 5G QoS。
+上述工作按任务逐项验收。E3 的 UDP 端点绕过 Envoy，不能以其通过证明 TCP 代理路径上的动态组合生效；历史联合检查是固定配置，也不能代替新接口验收。首个组合限定服务接入与带宽上限，最低带宽、时延和丢包要求按能力另行准入；不得把端点限速描述为通用转发 QoS CNF 或原生 5G QoS。
+
+2026-11-02：已按 [F3b/F4 首版实验规格](agent-development.md#9-首版组合编排与反馈实验规格)实现并验证独立业务服务进程、入口/会话关联、目的地与限速的独立配置；第一轮 20 次、第二轮持续流正式 10 次测量通过。新合同支持 10 Mbps 共享根和同连接内一次 class change；对照存在应用下界未达与收尾失败，不能登记为稳定最低带宽保障。NAT/代理后的源 IP 不作为用户唯一标识；新合同未扩展旧 E3 的协议、执行点、TTL 或权限。[对照、故障恢复与修复边界](agent-development.md#96-对照故障修复与交付边界)集中维护在 Agent 模块，本模块维护部署与能力接口。
+
+#### TCP 组合夹具与执行合同
+
+命名空间 `cnf-agent-compose`，版本与参数范围见 [`compose-experiment.json`](../infra/cnfs/compose-experiment.json)，生成/核对资产见 [`cnf-compose-fixture.py`](../scripts/cnf-compose-fixture.py)。该夹具保留原 `cnf-lab` 与既有 E3 端点，运行时先取得相同独占锁；模型不指定端口、IP 或 SUPI。
+
+| 组件 | 放置、接口与依赖 | 资源与控制边界 |
+|---|---|---|
+| 独立 Envoy | VM1；UE1/UE2 固定入口 15601/15602，经 NodePort 31601/31602 接入；每个入口可绑定本用户 core/edge 集群；依赖可用 UE 隧道、UPF 与 Service/DNS | 请求 100m CPU/64Mi，限制 500m/256Mi；沿用锁定 Envoy Digest；动态 LDS 绑定不重建 Pod，F3b 成对实验使用新连接 |
+| queue 辅助容器 | 与 Envoy 同 Pod 网络空间，`eth0` 下行出口；按两个入口的 TCP 源端口分类，避免使用 NAT 后用户地址 | 请求 50m/32Mi，限制 200m/64Mi；仅此容器持 `NET_ADMIN`；F3b 100 Mbps 根下逐业务限速，F4 10 Mbps 共享根及一次在线 class change 已实测；不承诺稳定应用保底 |
+| 四个 iperf3 后端 | 每 UE 各有 core/edge 独立进程，core 在 VM1、edge 在 VM3；仅代理可访问 TCP 5201 | 每实例请求 100m/64Mi、限制 500m/256Mi，使用既有锁定测试镜像；是合成流终点，不是真实视频/下载服务 |
+
+各 Pod 的 Ready、UID、容器 ID、重启数、镜像、节点、Service 端点及配置哈希均纳入观测。函数级接口为 `inspect` → `preview` → `execute` → `result`；工作线程在 VM1 完成写入、并发发流、接收窗口/代理/后端/队列核对、恢复及原严格基线复查，调用方中断后只查询原编号。原始接收 JSON、实际队列命令、日志、恢复和不可变代码包可经 [`archive-cnf-compose.py`](../scripts/archive-cnf-compose.py) 导出，再用 [`audit-cnf-compose.py`](../scripts/audit-cnf-compose.py) 离线复核。
+
+F4 使用独立的 `online_start`、`online_observe`、`online_preview`、`online_update` 合同：持续 150 秒、事件后最多一次更新，要求显式下载让步授权、操作/会话/观测绑定、新鲜度与存活时限。它没有修改旧 E3，也不支持任意目的地在线迁移、任意外部队列接管或原生 5G QoS。其实际验收结果以 Agent 模块为准。
 
 #### F0 首版 Agent 技术方案（历史设计入口）
 

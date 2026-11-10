@@ -43,6 +43,9 @@ def bundle(root=ROOT):
     files = [path for directory in ('scripts', 'infra', 'tests')
              for path in (root / directory).rglob('*') if path.is_file() and '__pycache__' not in path.parts]
     files += [root / 'services/cnf_agent/live_worker.py']
+    compose_worker = root / 'services/cnf_agent/compose_worker.py'
+    if compose_worker.is_file():
+        files.append(compose_worker)
     files += [root / 'results' / name / 'metadata.json' for name in
               ('20261020-cnf-contention', '20261020-cnf-contention-uplink')]
     stream = io.BytesIO()

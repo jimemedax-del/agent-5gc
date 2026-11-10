@@ -44,7 +44,7 @@ def main(argv=None) -> int:
         if name == 'export':
             command.add_argument('--output', type=Path, required=True)
         if name == 'schema':
-            command.add_argument('--scope', choices=('replay', 'live'), default='replay')
+            command.add_argument('--scope', choices=('replay', 'live','compose','online','feedback'), default='replay')
     chat = commands.add_parser('chat', help='DeepSeek 真实模型；仅只读查询，无配置执行')
     chat.add_argument('--config', type=Path)
     chat.add_argument('--session')
@@ -55,6 +55,21 @@ def main(argv=None) -> int:
     live.add_argument('--session')
     live.add_argument('--message')
     live.add_argument('--wait', action='store_true', help='等待已有操作结果，最多 180 秒；超时不重放')
+    compose=commands.add_parser('compose',help='F3b：真实模型与一次 TCP 组合配置、测量和恢复')
+    compose.add_argument('--config',type=Path)
+    compose.add_argument('--session')
+    compose.add_argument('--message')
+    compose.add_argument('--wait',action='store_true')
+    online=commands.add_parser('online',help='F4：持续150秒TCP实验，一次有授权的在线带宽调整')
+    online.add_argument('--config',type=Path)
+    online.add_argument('--session')
+    online.add_argument('--message')
+    online.add_argument('--wait',action='store_true')
+    feedback=commands.add_parser('feedback',help='F5：测量触发、目标不变、最多一次纠偏与复验')
+    feedback.add_argument('--config',type=Path)
+    feedback.add_argument('--session')
+    feedback.add_argument('--message')
+    feedback.add_argument('--wait',action='store_true')
     args = parser.parse_args(argv)
     try:
         if args.command == 'run' and not args.session and args.message is None:
@@ -65,10 +80,16 @@ def main(argv=None) -> int:
             if args.scope == 'live':
                 from .live_contracts import LiveSession
                 print(json.dumps(LiveSession.model_json_schema(), ensure_ascii=False, indent=2))
+            elif args.scope in ('compose','online','feedback'):
+                from .compose_contracts import ComposeSession
+                from .online_contracts import OnlineSession
+                from .feedback_contracts import FeedbackSession
+                schema=FeedbackSession if args.scope=='feedback' else OnlineSession if args.scope=='online' else ComposeSession
+                print(json.dumps(schema.model_json_schema(),ensure_ascii=False,indent=2))
             else:
                 print(json.dumps(Session.model_json_schema(), ensure_ascii=False, indent=2))
             return 0
-        default_db = {'chat': 'f2.sqlite', 'live': 'f3a.sqlite'}.get(args.command, 'f1.sqlite')
+        default_db = {'chat': 'f2.sqlite', 'live': 'f3a.sqlite','compose':'f3b.sqlite','online':'f4.sqlite','feedback':'f5.sqlite'}.get(args.command, 'f1.sqlite')
         db = args.db or Path('.work/cnf-agent') / default_db
         with Memory(db) as memory:
             if args.command in ('show', 'export'):
@@ -79,7 +100,7 @@ def main(argv=None) -> int:
                 return 0
             if args.command == 'chat':
                 return chat_readonly(args, memory)
-            if args.command == 'live':
+            if args.command in ('live','compose','online','feedback'):
                 return live_experiment(args, memory)
             replay = ReplayFile.model_validate_json(args.replay.read_text(encoding='utf-8'))
             if replay.version != 'cnf-agent-replay-v1' or replay.mode != 'simulated':
@@ -130,26 +151,44 @@ def live_experiment(args, memory):
     from .live_transport import SshTransport
     from .live_workflow import LiveWorkflow
 
+    workflow_class,tools_class,transport_class,mode=LiveWorkflow,LiveTools,SshTransport,'real_model_live'
+    if args.command=='compose':
+        from .compose_workflow import ComposeWorkflow
+        from .compose_tools import ComposeTools
+        from .compose_transport import ComposeTransport
+        workflow_class,tools_class,transport_class,mode=ComposeWorkflow,ComposeTools,ComposeTransport,'real_model_compose'
+    if args.command=='online':
+        from .online_workflow import OnlineWorkflow,OnlineTools
+        from .compose_transport import ComposeTransport
+        workflow_class,tools_class,transport_class,mode=OnlineWorkflow,OnlineTools,ComposeTransport,'real_model_online'
+    if args.command=='feedback':
+        from .feedback_workflow import FeedbackWorkflow,FeedbackTools
+        from .compose_transport import ComposeTransport
+        workflow_class,tools_class,transport_class,mode=FeedbackWorkflow,FeedbackTools,ComposeTransport,'real_model_feedback'
+
     if args.session is None and args.message is None:
         raise ValueError('A new live session requires --message')
     session = memory.load(args.session) if args.session else None
-    if session is not None and session.mode != 'real_model_live':
-        raise ValueError('F3a cannot continue a replay/readonly session')
+    if session is not None and session.mode != mode:
+        raise ValueError('Live adapter cannot continue a session of another mode')
     release_id = session.observation.release_id if session and session.observation else None
-    transport = SshTransport(release_id)
+    transport = transport_class(release_id)
     provider = None
-    if args.message is not None:
+    if args.message is not None or (args.command=='feedback' and session and not session.feedback_claimed and not session.result):
         default = Path('.work/cnf-agent/deepseek.local.json')
         path = args.config if args.config is not None else (default if default.exists() else None)
         provider = DeepSeekProvider(DeepSeekSettings.load(path))
+        if args.command in ('online','feedback'):provider.settings=provider.settings.model_copy(update={'max_output_tokens':8192})
     try:
-        workflow = LiveWorkflow(memory, provider, LiveTools(transport))
+        workflow = workflow_class(memory, provider, tools_class(transport))
         session = session or workflow.create()
-        session = workflow.advance(session.id, args.message)
-        deadline = time.monotonic() + 180
+        if args.command=='online' and args.message is not None and session.operation_id:
+            session=workflow.change(session.id,args.message)
+        else:session = workflow.advance(session.id, args.message)
+        deadline = time.monotonic() + (260 if args.command=='feedback' else 180)
         while (args.wait and session.result is None and session.phase in (Phase.EXECUTING, Phase.UNKNOWN)
                and time.monotonic() < deadline):
-            time.sleep(3)
+            time.sleep(5 if args.command=='feedback' else 8 if args.command=='online' else 3)
             session = workflow.advance(session.id)
         print(summary(session))
         return 0 if session.phase in (Phase.SUCCEEDED, Phase.WAITING, Phase.EXECUTING) else 1

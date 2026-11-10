@@ -120,7 +120,10 @@ class DeepSeekProvider:
         message, tokens, metadata = self._complete(messages, max_tokens)
         try:
             value = schema.model_validate_json(message.content)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError) as error:
+            if isinstance(error,ValidationError):
+                metadata={**metadata,'validation_errors':[{'loc':list(v['loc']),'type':v['type']}
+                    for v in error.errors(include_input=False,include_context=False)[:16]]}
             raise ProviderCallError('invalid_structured_output', tokens, metadata) from None
         return value, tokens, metadata
 
@@ -141,6 +144,38 @@ class DeepSeekProvider:
                    {'role': 'user', 'content': json.dumps([m.model_dump() for m in messages], ensure_ascii=False)}]
         extraction, tokens, metadata = self._json_reply(context, max_tokens, PolicyExtraction)
         return PolicyReply(extraction=extraction, tokens=tokens, metadata=metadata)
+
+    def extract_composition(self,messages,max_tokens):
+        from .compose_contracts import ComposeExtraction,ComposeReply
+        prompt=(PROMPTS/'compose_extract.txt').read_text(encoding='utf-8')
+        context=[{'role':'system','content':prompt+'\nJSON Schema:\n'+json.dumps(ComposeExtraction.model_json_schema(),ensure_ascii=False)},
+                 {'role':'user','content':json.dumps([m.model_dump() for m in messages],ensure_ascii=False)}]
+        extraction,tokens,metadata=self._json_reply(context,max_tokens,ComposeExtraction)
+        return ComposeReply(extraction=extraction,tokens=tokens,metadata=metadata)
+
+    def extract_online(self,messages,max_tokens):
+        from .online_contracts import OnlineExtraction,OnlineReply
+        prompt=(PROMPTS/'compose_extract.txt').read_text(encoding='utf-8')+'\n'+(PROMPTS/'online_extract.txt').read_text(encoding='utf-8')
+        context=[{'role':'system','content':prompt+'\nJSON Schema:\n'+json.dumps(OnlineExtraction.model_json_schema(),ensure_ascii=False)},
+                 {'role':'user','content':json.dumps([m.model_dump() for m in messages],ensure_ascii=False)}]
+        extraction,tokens,metadata=self._json_reply(context,max_tokens,OnlineExtraction)
+        return OnlineReply(extraction=extraction,tokens=tokens,metadata=metadata)
+
+    def extract_feedback(self,messages,max_tokens):
+        from .feedback_contracts import FeedbackExtraction,FeedbackReply
+        prompt=(PROMPTS/'compose_extract.txt').read_text(encoding='utf-8')+'\n'+(PROMPTS/'feedback_extract.txt').read_text(encoding='utf-8')
+        context=[{'role':'system','content':prompt+'\nJSON Schema:\n'+json.dumps(FeedbackExtraction.model_json_schema(),ensure_ascii=False)},
+            {'role':'user','content':json.dumps([m.model_dump() for m in messages],ensure_ascii=False)}]
+        extraction,tokens,metadata=self._json_reply(context,max_tokens,FeedbackExtraction)
+        return FeedbackReply(extraction=extraction,tokens=tokens,metadata=metadata)
+
+    def diagnose_feedback(self,requests,observation,max_tokens):
+        from .feedback_contracts import Diagnosis,DiagnosisReply
+        context=[{'role':'system','content':(PROMPTS/'feedback_diagnose.txt').read_text(encoding='utf-8')+'\nJSON Schema:\n'+
+            json.dumps(Diagnosis.model_json_schema(),ensure_ascii=False)},
+            {'role':'user','content':json.dumps({'requests':requests,'observation':observation},ensure_ascii=False)}]
+        value,tokens,metadata=self._json_reply(context,max_tokens,Diagnosis)
+        return DiagnosisReply(diagnosis=value,tokens=tokens,metadata=metadata)
 
     def request_read(self, requirement: Requirement, max_tokens: int) -> ReadRequest:
         context = [{'role': 'system', 'content': (PROMPTS / 'request_read.txt').read_text(encoding='utf-8')},

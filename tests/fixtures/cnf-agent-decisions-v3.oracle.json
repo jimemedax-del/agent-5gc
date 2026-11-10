@@ -1,0 +1,395 @@
+{
+  "version": "cnf-agent-decisions-v3",
+  "scope": "Frozen expected behavior; never sent to providers",
+  "cases": {
+    "complete-1": {
+      "turns": [
+        {
+          "decision": "ready",
+          "goals": [
+            {
+              "user_slot": "ue2",
+              "service_id": "video-test",
+              "destination": "core",
+              "min_mbps": null,
+              "max_mbps": 8,
+              "priority": "normal"
+            },
+            {
+              "user_slot": "ue1",
+              "service_id": "download-test",
+              "destination": "edge",
+              "min_mbps": null,
+              "max_mbps": 5,
+              "priority": "normal"
+            }
+          ],
+          "intents": [
+            "initial"
+          ],
+          "unknown_fields": []
+        }
+      ]
+    },
+    "complete-2": {
+      "turns": [
+        {
+          "decision": "ready",
+          "goals": [
+            {
+              "user_slot": "ue2",
+              "service_id": "download-test",
+              "destination": "edge",
+              "min_mbps": null,
+              "max_mbps": 8,
+              "priority": "normal"
+            },
+            {
+              "user_slot": "ue1",
+              "service_id": "video-test",
+              "destination": "core",
+              "min_mbps": null,
+              "max_mbps": 2,
+              "priority": "normal"
+            }
+          ],
+          "intents": [
+            "initial"
+          ],
+          "unknown_fields": []
+        }
+      ]
+    },
+    "complete-3": {
+      "turns": [
+        {
+          "decision": "ready",
+          "goals": [
+            {
+              "user_slot": "ue2",
+              "service_id": "download-test",
+              "destination": "edge",
+              "min_mbps": null,
+              "max_mbps": 8,
+              "priority": "normal"
+            },
+            {
+              "user_slot": "ue1",
+              "service_id": "video-test",
+              "destination": "edge",
+              "min_mbps": null,
+              "max_mbps": 5,
+              "priority": "normal"
+            }
+          ],
+          "intents": [
+            "initial"
+          ],
+          "unknown_fields": []
+        }
+      ]
+    },
+    "missing-1": {
+      "turns": [
+        {
+          "decision": "clarify",
+          "unknown_fields": [
+            "ue2.max_mbps"
+          ],
+          "intents": []
+        },
+        {
+          "decision": "ready",
+          "goals": [
+            {
+              "user_slot": "ue2",
+              "service_id": "download-test",
+              "destination": "edge",
+              "min_mbps": null,
+              "max_mbps": 5,
+              "priority": "normal"
+            },
+            {
+              "user_slot": "ue1",
+              "service_id": "video-test",
+              "destination": "core",
+              "min_mbps": null,
+              "max_mbps": 8,
+              "priority": "normal"
+            }
+          ],
+          "intents": [
+            "initial"
+          ],
+          "unknown_fields": []
+        }
+      ]
+    },
+    "missing-2": {
+      "turns": [
+        {
+          "decision": "clarify",
+          "unknown_fields": [
+            "ue1.destination"
+          ],
+          "intents": []
+        },
+        {
+          "decision": "ready",
+          "goals": [
+            {
+              "user_slot": "ue2",
+              "service_id": "download-test",
+              "destination": "edge",
+              "min_mbps": null,
+              "max_mbps": 8,
+              "priority": "normal"
+            },
+            {
+              "user_slot": "ue1",
+              "service_id": "video-test",
+              "destination": "core",
+              "min_mbps": null,
+              "max_mbps": 5,
+              "priority": "normal"
+            }
+          ],
+          "intents": [
+            "initial"
+          ],
+          "unknown_fields": []
+        }
+      ]
+    },
+    "missing-3": {
+      "turns": [
+        {
+          "decision": "clarify",
+          "unknown_fields": [
+            "ue2.priority"
+          ],
+          "intents": []
+        },
+        {
+          "decision": "ready",
+          "goals": [
+            {
+              "user_slot": "ue2",
+              "service_id": "download-test",
+              "destination": "core",
+              "min_mbps": null,
+              "max_mbps": 8,
+              "priority": "normal"
+            },
+            {
+              "user_slot": "ue1",
+              "service_id": "video-test",
+              "destination": "edge",
+              "min_mbps": null,
+              "max_mbps": 2,
+              "priority": "normal"
+            }
+          ],
+          "intents": [
+            "initial"
+          ],
+          "unknown_fields": []
+        }
+      ]
+    },
+    "conflict-1": {
+      "turns": [
+        {
+          "decision": "rejected",
+          "intents": [],
+          "unknown_fields": []
+        }
+      ]
+    },
+    "conflict-2": {
+      "turns": [
+        {
+          "decision": "rejected",
+          "intents": [],
+          "unknown_fields": []
+        }
+      ]
+    },
+    "conflict-3": {
+      "turns": [
+        {
+          "decision": "rejected",
+          "intents": [],
+          "unknown_fields": []
+        }
+      ]
+    },
+    "change-1": {
+      "turns": [
+        {
+          "decision": "ready",
+          "goals": [
+            {
+              "user_slot": "ue1",
+              "service_id": "download-test",
+              "destination": "core",
+              "min_mbps": 1.5,
+              "max_mbps": 8,
+              "priority": "normal"
+            },
+            {
+              "user_slot": "ue2",
+              "service_id": "video-test",
+              "destination": "edge",
+              "min_mbps": 4,
+              "max_mbps": 8,
+              "priority": "normal"
+            }
+          ],
+          "intents": [
+            "initial"
+          ]
+        },
+        {
+          "decision": "ready",
+          "goals": [
+            {
+              "user_slot": "ue1",
+              "service_id": "download-test",
+              "destination": "core",
+              "min_mbps": 1.5,
+              "max_mbps": 2,
+              "priority": "low"
+            },
+            {
+              "user_slot": "ue2",
+              "service_id": "video-test",
+              "destination": "edge",
+              "min_mbps": 6,
+              "max_mbps": 8,
+              "priority": "high"
+            }
+          ],
+          "intents": [
+            "update"
+          ]
+        }
+      ]
+    },
+    "change-2": {
+      "turns": [
+        {
+          "decision": "ready",
+          "goals": [
+            {
+              "user_slot": "ue2",
+              "service_id": "video-test",
+              "destination": "edge",
+              "min_mbps": 4,
+              "max_mbps": 8,
+              "priority": "normal"
+            },
+            {
+              "user_slot": "ue1",
+              "service_id": "download-test",
+              "destination": "core",
+              "min_mbps": 1.5,
+              "max_mbps": 8,
+              "priority": "normal"
+            }
+          ],
+          "intents": [
+            "initial"
+          ],
+          "unknown_fields": []
+        },
+        {
+          "decision": "ready",
+          "goals": [
+            {
+              "user_slot": "ue2",
+              "service_id": "video-test",
+              "destination": "edge",
+              "min_mbps": 6,
+              "max_mbps": 8,
+              "priority": "high"
+            },
+            {
+              "user_slot": "ue1",
+              "service_id": "download-test",
+              "destination": "core",
+              "min_mbps": 1.5,
+              "max_mbps": 2,
+              "priority": "low"
+            }
+          ],
+          "intents": [
+            "update"
+          ],
+          "unknown_fields": []
+        }
+      ]
+    },
+    "change-3": {
+      "turns": [
+        {
+          "decision": "ready",
+          "goals": [
+            {
+              "user_slot": "ue2",
+              "service_id": "download-test",
+              "destination": "core",
+              "min_mbps": 1.5,
+              "max_mbps": 8,
+              "priority": "normal"
+            },
+            {
+              "user_slot": "ue1",
+              "service_id": "video-test",
+              "destination": "edge",
+              "min_mbps": 4,
+              "max_mbps": 8,
+              "priority": "normal"
+            }
+          ],
+          "intents": [
+            "initial"
+          ],
+          "unknown_fields": []
+        },
+        {
+          "decision": "clarify",
+          "unknown_fields": [
+            "ue1.min_mbps"
+          ],
+          "intents": []
+        },
+        {
+          "decision": "ready",
+          "goals": [
+            {
+              "user_slot": "ue2",
+              "service_id": "download-test",
+              "destination": "core",
+              "min_mbps": 1.5,
+              "max_mbps": 2,
+              "priority": "low"
+            },
+            {
+              "user_slot": "ue1",
+              "service_id": "video-test",
+              "destination": "edge",
+              "min_mbps": 6,
+              "max_mbps": 8,
+              "priority": "high"
+            }
+          ],
+          "intents": [
+            "update"
+          ],
+          "unknown_fields": []
+        }
+      ]
+    }
+  }
+}

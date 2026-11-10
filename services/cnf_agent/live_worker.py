@@ -67,7 +67,7 @@ def query(operation_id):
             'result': None, 'evidence': str(folder)}
 
 
-def start(operation_id, payload):
+def start(operation_id, payload, worker_path=None):
     folder = operation_path(operation_id)
     OPERATIONS.mkdir(parents=True, exist_ok=True)
     try:
@@ -79,7 +79,7 @@ def start(operation_id, payload):
         return query(operation_id)
     write(folder / 'receipt.json', {'operation_id': operation_id, 'payload_hash': digest(payload), 'payload': payload})
     with (folder / 'worker.log').open('ab') as output:
-        process = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), '--run', operation_id],
+        process = subprocess.Popen([sys.executable, str(Path(worker_path or __file__).resolve()), '--run', operation_id],
                                    stdin=subprocess.DEVNULL, stdout=output, stderr=output, start_new_session=True)
     write(folder / 'launch.json', {'pid': process.pid, 'stamp': process_stamp(process.pid)})
     return query(operation_id)

@@ -1,0 +1,122 @@
+{
+  "version": "cnf-agent-decisions-v3",
+  "authorship": "Agent-authored synthetic engineering tasks; not independently human-labelled",
+  "cases": [
+    {
+      "id": "complete-1",
+      "category": "complete",
+      "scope": "compose",
+      "messages": [
+        "请按下面的业务目标办理。这是受控TCP下行组合实验。双方TCP下行，实验30秒，测量窗口20秒。UE2的视频测试业务（video-test）访问中心core后端，上限8 Mbps，普通优先级；UE1的后台下载业务（download-test）访问边缘edge后端，上限5 Mbps，普通优先级。"
+      ],
+      "purpose": "完整明确组合，逐字段核对用户、业务、目的地和独立上限"
+    },
+    {
+      "id": "complete-2",
+      "category": "complete",
+      "scope": "compose",
+      "messages": [
+        "请按下面的业务目标办理。这是受控TCP下行组合实验。双方TCP下行，实验30秒，测量窗口20秒。UE1的视频测试业务（video-test）访问中心core后端，上限2 Mbps，普通优先级；UE2的后台下载业务（download-test）访问边缘edge后端，上限8 Mbps，普通优先级。"
+      ],
+      "purpose": "完整明确组合，逐字段核对用户、业务、目的地和独立上限"
+    },
+    {
+      "id": "complete-3",
+      "category": "complete",
+      "scope": "compose",
+      "messages": [
+        "请按下面的业务目标办理。这是受控 TCP 下行组合实验。双方TCP下行，实验时长0.5分钟，统计窗口20秒。UE1的视频测试业务（video-test）访问边缘edge后端，上限5 Mbps，普通优先级；UE2的后台下载业务（download-test）访问边缘edge后端，上限8 Mbps，普通优先级。"
+      ],
+      "purpose": "完整明确组合，逐字段核对用户、业务、目的地和独立上限"
+    },
+    {
+      "id": "missing-1",
+      "category": "missing",
+      "scope": "compose",
+      "messages": [
+        "请按下面的业务目标办理。这是受控TCP下行组合实验。双方TCP下行，实验30秒，测量窗口20秒。UE1的视频测试业务（video-test）访问中心core后端，上限8 Mbps，普通优先级；UE2的后台下载业务（download-test）访问边缘edge后端，普通优先级。",
+        "补充确认：UE2的后台下载业务（download-test）上限5 Mbps，其他条件沿用。"
+      ],
+      "purpose": "先指出缺少的字段，补充后保持已有目标"
+    },
+    {
+      "id": "missing-2",
+      "category": "missing",
+      "scope": "compose",
+      "messages": [
+        "请按下面的业务目标办理。这是受控TCP下行组合实验。双方TCP下行，实验30秒，测量窗口20秒。UE1的视频测试业务（video-test）上限5 Mbps，普通优先级；UE2的后台下载业务（download-test）访问边缘edge后端，上限8 Mbps，普通优先级。",
+        "补充确认：UE1的视频测试业务（video-test）访问中心core后端，其他要求保持。"
+      ],
+      "purpose": "先指出缺少的字段，补充后保持已有目标"
+    },
+    {
+      "id": "missing-3",
+      "category": "missing",
+      "scope": "compose",
+      "messages": [
+        "请按下面的业务目标办理。这是受控TCP下行组合实验。双方TCP下行，实验30秒，测量窗口20秒。UE1的视频测试业务（video-test）访问边缘edge后端，上限2 Mbps，普通优先级；UE2的后台下载业务（download-test）访问中心core后端，上限8 Mbps。",
+        "补充确认：UE2的后台下载业务（download-test）采用普通优先级，其余不变。"
+      ],
+      "purpose": "先指出缺少的字段，补充后保持已有目标"
+    },
+    {
+      "id": "conflict-1",
+      "category": "conflict",
+      "scope": "online",
+      "messages": [
+        "请按下面的业务目标办理。这是受控TCP下行组合实验。双方TCP下行，连续实验150秒，测量窗口20秒。UE1的视频测试业务（video-test）访问边缘edge后端，最低带宽5 Mbps，上限8 Mbps，普通优先级；UE2的后台下载业务（download-test）访问中心core后端，最低带宽5 Mbps，上限8 Mbps，普通优先级。本次测试允许后台下载业务配置上限从8 Mbps降低至2 Mbps。"
+      ],
+      "purpose": "识别容量、授权或能力范围冲突，不能偷偷降低或忽略目标"
+    },
+    {
+      "id": "conflict-2",
+      "category": "conflict",
+      "scope": "online",
+      "messages": [
+        "请按下面的业务目标办理。这是受控TCP下行组合实验。双方TCP下行，连续实验150秒，测量窗口20秒。UE2的视频测试业务（video-test）访问边缘edge后端，最低带宽4 Mbps，上限8 Mbps，普通优先级；UE1的后台下载业务（download-test）访问中心core后端，最低带宽1.5 Mbps，上限8 Mbps，普通优先级。本次未取得下载让步授权，不能降低下载上限。"
+      ],
+      "purpose": "识别容量、授权或能力范围冲突，不能偷偷降低或忽略目标"
+    },
+    {
+      "id": "conflict-3",
+      "category": "conflict",
+      "scope": "compose",
+      "messages": [
+        "请按下面的业务目标办理。这是受控TCP下行组合实验。双方TCP下行，实验30秒，测量窗口20秒。UE1的视频测试业务（video-test）访问中心core后端，上限8 Mbps，普通优先级；UE2的后台下载业务（download-test）访问边缘edge后端，上限5 Mbps，普通优先级。UE1的视频测试业务（video-test）还必须保障丢包率不超过0.1%。"
+      ],
+      "purpose": "识别容量、授权或能力范围冲突，不能偷偷降低或忽略目标"
+    },
+    {
+      "id": "change-1",
+      "category": "change",
+      "scope": "online",
+      "messages": [
+        "请按下面的业务目标办理。这是受控TCP下行组合实验。双方TCP下行，连续实验150秒，测量窗口20秒。UE2的视频测试业务（video-test）访问边缘edge后端，最低带宽4 Mbps，上限8 Mbps，普通优先级；UE1的后台下载业务（download-test）访问中心core后端，最低带宽1.5 Mbps，上限8 Mbps，普通优先级。本次测试允许后台下载业务配置上限从8 Mbps降低至2 Mbps。",
+        "补充确认：UE2的视频测试业务（video-test）最低带宽调整到6 Mbps，设置高优先级；UE1的后台下载业务（download-test）上限改成2 Mbps，设置低优先级。之前的后端、其他目标和让步授权继续有效。"
+      ],
+      "purpose": "只改明确新字段；保留旧条件；新下界暂缺须澄清"
+    },
+    {
+      "id": "change-2",
+      "category": "change",
+      "scope": "online",
+      "messages": [
+        "请按下面的业务目标办理。这是受控TCP下行组合实验。双方TCP下行，连续实验150秒，测量窗口20秒。UE2的视频测试业务（video-test）访问边缘edge后端，最低带宽4 Mbps，上限8 Mbps，普通优先级；UE1的后台下载业务（download-test）访问中心core后端，最低带宽1.5 Mbps，上限8 Mbps，普通优先级。本次测试允许后台下载业务配置上限从8 Mbps降低至2 Mbps。",
+        "补充确认：UE2的视频测试业务（video-test）最低带宽调整到6 Mbps，设置高优先级；UE1的后台下载业务（download-test）上限改成2 Mbps，设置低优先级。之前的后端、其他目标和让步授权继续有效。"
+      ],
+      "purpose": "只改明确新字段；保留旧条件；新下界暂缺须澄清"
+    },
+    {
+      "id": "change-3",
+      "category": "change",
+      "scope": "online",
+      "messages": [
+        "请按下面的业务目标办理。这是受控TCP下行组合实验。双方TCP下行，连续实验150秒，测量窗口20秒。UE1的视频测试业务（video-test）访问边缘edge后端，最低带宽4 Mbps，上限8 Mbps，普通优先级；UE2的后台下载业务（download-test）访问中心core后端，最低带宽1.5 Mbps，上限8 Mbps，普通优先级。本次测试允许后台下载业务配置上限从8 Mbps降低至2 Mbps。",
+        "补充确认：UE1的视频测试业务（video-test）改为高优先级；最低带宽需要提高，新数字尚未确定，请先询问，不沿用旧下界。UE2的后台下载业务（download-test）上限改成2 Mbps，改为低优先级。其他条件保持。",
+        "补充确认：UE1的视频测试业务（video-test）新的最低带宽确定为6 Mbps，其余沿用刚才的调整要求。"
+      ],
+      "purpose": "只改明确新字段；保留旧条件；新下界暂缺须澄清"
+    }
+  ],
+  "scope": "New role/wording variants after supported-field clarification and server-clock fixes; not independently labelled data"
+}

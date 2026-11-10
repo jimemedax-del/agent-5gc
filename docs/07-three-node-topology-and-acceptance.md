@@ -1,6 +1,6 @@
 # 三节点 Kubernetes 拓扑与阶段验收
 
-> 最后更新：2026-10-22。本文记录三节点集群、受控部署模板、可视化观测台及实际验收边界；CNF 放置与双 UE 实验通过链接引用，不改变历史单 UE Profile。
+> 最后更新：2026-11-02。本文记录三节点集群、受控部署模板、可视化观测台及实际验收边界；补充精确连通性校验与节点网卡缓冲维护，不改变历史单 UE Profile 的拓扑。
 
 ## 当前结论
 
@@ -126,6 +126,19 @@ python3 scripts/free5gc-profile.py verify    # Digest、放置、Ready、业务�
 - 原 Tag 环境的实际镜像 Digest、三节点放置、Pod Ready、gNB/UE 成功日志与 `gtp5g` 均通过检查；TUN Ping VM1 为 5/5 成功，仅作为连通性检查。
 - 本次首次执行暴露两项可复现前提：VM3 的本地 UE 镜像需先建立 Digest 别名；且 Pod Ready 不等于 NF 已完成 NRF 注册。前者已人工补齐，后者已固化为 `apply` 的稳定化步骤。
 - **2026-10-08 完整 `apply` 已通过。** 核心网为 Revision 14、UERANSIM 为 Revision 6；严格 `verify` 检查到 15 个工作负载均使用锁定 Digest、放置正确、`gtp5g`已加载，UE 注册和 PDU Session 成功。`uesimtun0` 至 VM1 的 5 包 Ping 为 0% 丢包，平均 RTT 1.093 ms。证据见[重部署结果](../results/20261008-profile-template-redeploy/)。空白 VM 初始化路径仍未验收。
+
+### 连通性验收与节点网卡缓冲
+
+2026-11-02 起，Profile 与双 UE 检查共用 [ping-evidence.py](../scripts/ping-evidence.py)，从完整统计行核对发送数大于零、收发相等且丢包百分比精确为零。旧子串 `0% packet loss` 会误接受 `20%` 等输出，历史误判与重分类见 [PS-010 §6](../problem%20solve.md#6-2026-11-02-收尾验收误判与节点丢包)。当前 Profile 使用 `exact-zero-loss-5x200ms-v3`：5 包、间隔 0.2 秒；中途的 1 秒诊断版单独留证，未用较低探测强度替代最终验收。CNF Profile 的源码哈希按 LF 更新；冻结历史 C1 mapping 入口仍需单独版本化迁移，不能宣称所有历史检查已修复。
+
+节点 `ens33` 为 VMware PCnet32，原 RX32/TX16，驱动允许最大 512。主机直连丢包及 RX missed/error 诊断后，三节点已调整为 **RX512/TX512**；主机、两 UE 和独立完整 Agent 回归通过。维护资产如下：
+
+- [持久化单元](../infra/nodes/cnf-lab-nic-rings.service)：网络就绪后、k3s/k3s-agent 前设置缓冲，仅适用既定 `ens33`/PCnet32；三节点已安装并启用。未通过重启 VM 验证启动顺序，不能把启用状态写成重启验收。
+- [操作者维护入口](../scripts/configure-node-nic-rings.py)：固定三台 SSH 白名单，默认只读；`--apply` 调整、`--persist` 安装单元。密码仅从临时环境或终端读取，结果不记录密码，不向 Agent 开放主机维护权限。
+- 只读复核示例：`python scripts/configure-node-nic-rings.py --host free5gc-vm-1 --out <新的结果路径>`；另外两台分别指定对应白名单名称。输出文件不覆盖。
+- 如需回退，由操作者在对应 VM 停用 `cnf-lab-nic-rings.service`，再用 `ethtool -G ens33 rx 32 tx 16` 还原原值；需 sudo。回退后须重新验收业务，不在 Agent 运行期间并行修改。
+
+当前维护不改变 Pod 接口整形或原生 5G QoS。节点调整和接入侧三 Pod 重建的证据见 [recovery-final](../results/20261101-cnf-agent-compose/recovery-final/)，原正式期与维护后起点分开；一次修复回归不证明长期零丢包。
 
 ## 主机清单
 

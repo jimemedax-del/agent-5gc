@@ -51,6 +51,15 @@ class Memory:
         if json.loads(row['payload']).get('mode') == 'real_model_live':
             from .live_contracts import LiveSession
             return LiveSession.model_validate_json(row['payload'])
+        if json.loads(row['payload']).get('mode') == 'real_model_compose':
+            from .compose_contracts import ComposeSession
+            return ComposeSession.model_validate_json(row['payload'])
+        if json.loads(row['payload']).get('mode') == 'real_model_online':
+            from .online_contracts import OnlineSession
+            return OnlineSession.model_validate_json(row['payload'])
+        if json.loads(row['payload']).get('mode') == 'real_model_feedback':
+            from .feedback_contracts import FeedbackSession
+            return FeedbackSession.model_validate_json(row['payload'])
         return Session.model_validate_json(row['payload'])
 
     def save(self, session: Session, kind: str, payload: dict | None = None,

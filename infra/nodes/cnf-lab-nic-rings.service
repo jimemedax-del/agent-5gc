@@ -1,0 +1,20 @@
+[Unit]
+Description=Controlled lab PCnet32 network ring buffers
+Wants=network-online.target
+After=network-online.target
+Before=k3s.service k3s-agent.service
+ConditionPathExists=/sys/class/net/ens33
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/bin/test -d /sys/bus/pci/drivers/pcnet32
+ExecStart=/usr/sbin/ethtool -G ens33 rx 512 tx 512
+RemainAfterExit=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_ADMIN
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

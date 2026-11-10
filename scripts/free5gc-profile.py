@@ -3,6 +3,7 @@
 import argparse
 import copy
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,9 @@ import time
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
+_ping_spec=importlib.util.spec_from_file_location('profile_ping_evidence',ROOT/'scripts/ping-evidence.py')
+ping_evidence=importlib.util.module_from_spec(_ping_spec)
+_ping_spec.loader.exec_module(ping_evidence)
 PROFILE_ID = 'free5gc-3node-no-multus-v1'
 PROFILE_PATH = ROOT / 'infra' / 'profiles' / f'{PROFILE_ID}.json'
 CONTROLLERS = {'Deployment', 'StatefulSet'}
@@ -301,10 +305,12 @@ def verify(profile, allow_tag_baseline=False):
             raise ValueError(f'Business log missing: {phrase}')
     target = cluster['roles'][profile['verification']['targetNodeRole']]['internalIP']
     ping = run(['kubectl', '-n', ns, 'exec', 'deployment/ueransim-ue', '--', 'ping', '-I',
-                profile['verification']['tun'], '-c', str(profile['verification']['pingCount']), '-i', '0.2', '-W', '2', target])
-    if '0% packet loss' not in ping or '100% packet loss' in ping:
+                profile['verification']['tun'], '-c', str(profile['verification']['pingCount']), '-i',
+                str(profile['verification'].get('pingIntervalSeconds',0.2)), '-W', '2', target])
+    if not ping_evidence.zero_packet_loss(ping):
         raise ValueError('Tunnel packet loss')
-    return {'workloads': checks, 'allowTagBaseline': allow_tag_baseline, 'tunnelTarget': target, 'ping': ping}
+    return {'workloads': checks, 'allowTagBaseline': allow_tag_baseline, 'tunnelTarget': target, 'ping': ping,
+            'pingIntervalSeconds':profile['verification'].get('pingIntervalSeconds',0.2)}
 
 
 def stabilize_nrf_registrations(namespace):

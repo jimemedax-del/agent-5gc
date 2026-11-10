@@ -13,6 +13,9 @@ import time
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
+_ping_spec=importlib.util.spec_from_file_location('multi_ue_ping_evidence',ROOT/'scripts/ping-evidence.py')
+ping_evidence=importlib.util.module_from_spec(_ping_spec)
+_ping_spec.loader.exec_module(ping_evidence)
 SPEC = ROOT / 'infra/cnfs/multi-ue-experiment.json'
 module = importlib.util.spec_from_file_location('cnf_profile', ROOT / 'scripts/cnf-profile.py')
 base = importlib.util.module_from_spec(module)
@@ -233,7 +236,7 @@ def verify_fixture(out):
         route = m1.kube('-n', m1.CORE, 'exec', name, '--', 'ip', '-4', 'route', 'get', target, 'from', ips[0]).stdout
         require('dev uesimtun0' in route, 'UE route bypasses tunnel')
         ping = m1.kube('-n', m1.CORE, 'exec', name, '--', 'ping', '-I', 'uesimtun0', '-c', '3', '-W', '2', target).stdout
-        require('0% packet loss' in ping and '100% packet loss' not in ping, 'UE tunnel ping failed')
+        require(ping_evidence.zero_packet_loss(ping), 'UE tunnel ping failed')
         require(m1.kube('-n', m1.CORE, 'exec', name, '--', 'pgrep', '-x', 'iperf3', required=False).returncode == 1,
                 'UE already runs iperf or inspection failed')
         for suffix, data in [('status.txt', status), ('sessions.txt', sessions), ('registration.txt', log),

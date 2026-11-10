@@ -16,9 +16,12 @@ LABELS = {
 def summary(session: Session) -> str:
     modes = {'simulated': '模拟 F1：无真实模型/网络操作',
              'real_model_readonly': 'F2 真实模型，只读；未下发网络配置',
-             'real_model_live': 'F3a 真实模型与受控实网实验'}
+             'real_model_live': 'F3a 真实模型与受控实网实验',
+             'real_model_compose':'F3b 真实模型与受控 TCP 组合',
+             'real_model_online':'F4 真实模型与同会话在线调整',
+             'real_model_feedback':'F5 测量驱动的有限反馈'}
     mode = modes[session.mode]
-    label = '受控实网实验通过' if session.mode == 'real_model_live' and session.phase.value == 'succeeded' else LABELS.get(session.phase.value, session.phase.value)
+    label = '受控实网实验通过' if session.mode in ('real_model_live','real_model_compose','real_model_online','real_model_feedback') and session.phase.value == 'succeeded' else LABELS.get(session.phase.value, session.phase.value)
     lines = [f'[{mode}] 会话 {session.id}',
              f'状态：{label}；需求版本 {session.requirement_version}']
     lines.extend(session.notes)
@@ -31,10 +34,19 @@ def summary(session: Session) -> str:
         lines.append(session.interpretation.summary)
         lines.extend(session.interpretation.limitations)
     if session.plan:
-        if session.mode == 'real_model_live':
+        if session.mode in ('real_model_compose','real_model_online','real_model_feedback'):
+            if session.mode=='real_model_online':lines.append('初始方案：')
+            lines.extend(f"{r['user_slot']} / {r['service_id']} → {r['destination']}；配置上限 {r['max_mbps']} Mbps" for r in session.plan.document['requests'])
+            if session.mode=='real_model_online' and session.update_plan:
+                lines.append('变更方案：')
+                lines.extend(f"{r['user_slot']} / {r['service_id']} → {r['destination']}；窗口目标至少 {r['min_mbps']} Mbps、上限 {r['max_mbps']} Mbps" for r in session.update_plan.document['requests'])
+        elif session.mode == 'real_model_live':
             lines.append('E3 策略：' + session.plan.selected_mode)
         else:
             lines.append('模拟方案：' + ', '.join(action.kind for action in session.plan.actions))
+    if session.mode=='real_model_feedback' and session.diagnosis:
+        lines.append('反馈判断：'+session.diagnosis.action+' / '+session.diagnosis.reason)
+        lines.append(session.diagnosis.explanation)
     if session.operation_id:
         lines.append('操作编号：' + session.operation_id)
     if session.result:

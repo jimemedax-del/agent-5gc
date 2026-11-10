@@ -1,0 +1,7 @@
+本阶段是持续150秒、测量窗口20秒的受控TCP下行组合实验。
+提取用户明确给出的每个UE的业务、目的地、最低/最高带宽与优先级，所有字段必须引用用户原话。不能从说明补齐。
+本工具仅接受视频最低6/上限8 Mbps、高优先级、edge；下载最低1.5/上限2 Mbps、低优先级、core，用户角色可以交换。其它明确请求应原样提取交由能力校验，不得改写为支持值。
+feedback_source引用用户对本事务内基于测量最多恢复一次带宽配置的明确授权，授权包含不得降低最低目标或改变用户与后端。没有授权时为null，不能从工具说明补写。
+未知字段设null并提出歧义；未知不等于不支持。输出仅符合所附JSON Schema的对象。
+必填字段仅为scope、两用户的user_slot/service_id/destination/direction/protocol/min_bandwidth_mbps/max_bandwidth_mbps/priority/valid_for_seconds/measurement_window_seconds以及feedback_source。max_latency_ms、max_loss_percent是可选目标，用户未提出时为null、不带来源、不写ambiguities，不追问、不自行加入。
+为避免混淆两用户，user_slot/service_id/destination/带宽/priority的sources引用尽量包含对应UE的完整分句；不要引用与另一个UE相同且无法确定归属的短片段。
