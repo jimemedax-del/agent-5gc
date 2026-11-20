@@ -1,0 +1,118 @@
+--- a/src/upf_app/user/qer_tc_user.cpp
++++ b/src/upf_app/user/qer_tc_user.cpp
+@@ -5,6 +5,8 @@
+ #include "qer_tc_user.h"
+ #include <bpf/bpf.h>
+ #include <algorithm>
++#include <cstdlib>
++#include <limits>
+ #include <mutex>
+ #include <optional>
+ #include <stdexcept>
+@@ -27,6 +29,25 @@
+ using namespace oai::utils::net;
+ using namespace oai::utils;
+ 
++// Optional administrative link model for the bounded R3 competition experiment.
++// Every flow rate below still comes from its PFCP QER. No GBR is invented for BE.
++namespace {
++constexpr uint16_t r3_link_minor = 65534;
++std::mutex r3_budget_mutex;
++std::map<uint16_t, uint64_t> r3_reserved_rates;
++uint64_t r3_link_capacity() {
++  const char* value = std::getenv("OAI_QOS_TEST_CAPACITY_KBPS");
++  if (!value) return 0;
++  const std::string text(value);
++  if (text.empty() || text.find_first_not_of("0123456789") != std::string::npos)
++    throw std::runtime_error("Invalid OAI_QOS_TEST_CAPACITY_KBPS");
++  const uint64_t capacity = std::stoull(text);
++  if (capacity < 100 || capacity > 10000000)
++    throw std::runtime_error("Test link capacity is outside the supported bounds");
++  return capacity;
++}
++}
++
+ //------------------------------------------------------------------------------
+ void QERTCProgram::ConfigureQerMaps(struct qer_tc_kern_c* skel) {
+   if (!skel) {
+@@ -267,6 +288,16 @@
+       Logger::upf_app().debug(
+           "HTB Root qdisc on interface: %s, already created",
+           gtp_iface.c_str());
++    }
++  }
++
++  if (const uint64_t capacity = r3_link_capacity(); capacity && !qers.empty()) {
++    const std::string command = fmt::format(
++        "tc class replace dev {} parent 1: classid 1:fffe htb rate {}kbit ceil {}kbit quantum 1514",
++        gtp_iface, capacity, capacity);
++    if (system(command.c_str()) != 0) {
++      throw RuleApplyError(pfcp::FAILED_RULE_ID_TYPE_QER, session_qer_id,
++                           "Native test-link parent class not applied");
+     }
+   }
+ 
+@@ -354,6 +385,51 @@
+     uint64_t seid, const std::vector<std::shared_ptr<pfcp::pfcp_qer>>& qers,
+     uint32_t session_rate_kbps, std::vector<QosFlowInfo>& flows) {
+   std::vector<TcClass> classes;
++
++  if (const uint64_t capacity = r3_link_capacity()) {
++    if (!seid || seid >= r3_link_minor)
++      throw std::runtime_error("SEID exceeds bounded test-link class space");
++    const uint16_t session_minor = static_cast<uint16_t>(seid);
++    uint64_t reserved = 0;
++    std::set<uint8_t> seen;
++    std::set<uint16_t> handles = {session_minor, r3_link_minor};
++    for (const auto& qer : qers) {
++      if (!qer->qos_flow_id.first) continue;  // No QFI: session-level QER.
++      const uint8_t qfi = qer->qos_flow_id.second.qfi;
++      if (!seen.insert(qfi).second) continue;
++      const uint32_t id = qer->qer_id.second.qer_id;
++      const uint16_t minor = generate_minor_id(seid, qfi);
++      const uint64_t ceiling = qer->maximum_bitrate.first ?
++          std::min<uint64_t>(capacity, qer->maximum_bitrate.second.dl_mbr) : capacity;
++      const uint64_t gbr = qer->guaranteed_bitrate.first ?
++          qer->guaranteed_bitrate.second.dl_gbr : 0;
++      const uint64_t rate = std::max<uint64_t>(gbr, 1);
++      if (rate > ceiling || !handles.insert(minor).second)
++        throw RuleApplyError(pfcp::FAILED_RULE_ID_TYPE_QER, id,
++                             "Invalid native test-link rate or class collision");
++      reserved += rate;
++      classes.push_back({minor, session_minor, rate, ceiling, 1514, id});
++      QosFlowInfo flow;
++      flow.qer_id = id; flow.qfi = qfi; flow.rate_kbps = rate;
++      flow.ceil_kbps = ceiling; flow.class_id = minor;
++      flow.flow_description = gbr ? "PFCP-signalled GBR flow" : "Non-GBR flow (no reserved GBR)";
++      flows.push_back(flow);
++    }
++    {
++      std::lock_guard<std::mutex> lock(r3_budget_mutex);
++      uint64_t total = reserved;
++      for (const auto& entry : r3_reserved_rates)
++        if (entry.first != session_minor) total += entry.second;
++      if (total > capacity)
++        throw RuleApplyError(pfcp::FAILED_RULE_ID_TYPE_QER,
++                             qers.empty() ? 0 : qers.front()->qer_id.second.qer_id,
++                             "PFCP reservations exceed the configured test-link capacity");
++      r3_reserved_rates[session_minor] = reserved;
++    }
++    classes.insert(classes.begin(), {session_minor, r3_link_minor,
++                                     std::max<uint64_t>(reserved, 1), capacity, 1514, 0});
++    return classes;
++  }
+ 
+   // PDU session class, the parent of every QoS flow class of the session
+   const uint16_t casted_seid = static_cast<uint16_t>(seid);
+@@ -598,6 +674,11 @@
+ 
+ //------------------------------------------------------------------------------
+ void QERTCProgram::DeleteTcClasses() {
++  {
++    std::lock_guard<std::mutex> lock(r3_budget_mutex);
++    for (const auto& item : classes_)
++      if (item.parent == r3_link_minor) r3_reserved_rates.erase(item.minor);
++  }
+   // Reverse creation order: every parent was created before its children,
+   // and HTB refuses to delete a class that still has children.
+   for (auto it = classes_.rbegin(); it != classes_.rend(); ++it) {

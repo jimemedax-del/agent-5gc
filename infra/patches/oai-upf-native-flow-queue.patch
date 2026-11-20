@@ -1,0 +1,60 @@
+--- a/src/upf_app/user/qer_tc_user.cpp
++++ b/src/upf_app/user/qer_tc_user.cpp
+@@ -645,6 +645,22 @@
+     return false;
+   }
+ 
++  // Optional flow queue management belongs to the QER class lifecycle. It
++  // changes no PFCP GBR/MBR and makes no packet-delay-budget/SLA promise.
++  // Updates preserve an existing queue; deleting the class removes its leaf.
++  const char* fq = std::getenv("OAI_QOS_FLOW_FQ_CODEL");
++  if (!update && tc_class.qer_id && fq && std::string(fq) == "1") {
++    const std::string queue = fmt::format(
++        "tc qdisc add dev {} parent 1:{:x} fq_codel limit 1024 flows 1024 quantum 1514 ecn",
++        tc_iface_, tc_class.minor);
++    if (system(queue.c_str()) != 0) {
++      Logger::upf_app().error("Native QER leaf queue not created: %s", queue.c_str());
++      // This class was just created by this call and has no children yet.
++      DeleteTcClass(tc_class);
++      return false;
++    }
++  }
++
+   Logger::upf_app().info(
+       "  └─ ✓ %s %s successfully", name.c_str(),
+       update ? "updated" : "created");
+--- a/src/upf_app/kernel/tc/qer_tc_kern.c
++++ b/src/upf_app/kernel/tc/qer_tc_kern.c
+@@ -215,6 +215,32 @@
+       "TC Egress: Set tc_classid = 0x%08x (major=%u, minor=%u)", classid,
+       HTB_ROOT_MAJOR, minor_id);
+ 
++  /* QER-owned fair queues must distinguish inner business flows, not the
++   * common outer GTP tunnel. This covers our generated IPv4/PDU-container
++   * layout; unsupported inner packets retain the kernel's original hash. */
++  struct iphdr* inner = (struct iphdr*) (gtpu_ext_h + 1);
++  if ((void*) (inner + 1) <= data_end && inner->version == 4 &&
++      inner->ihl >= 5 && inner->ihl <= 15 &&
++      !(inner->frag_off & bpf_htons(0x3fff))) {
++    u32 flow_hash = inner->saddr * 0x9e3779b1;
++    flow_hash = (flow_hash ^ inner->daddr) * 0x85ebca6b;
++    flow_hash = (flow_hash ^ inner->protocol) * 0xc2b2ae35;
++    u32 ihl = inner->ihl * 4;
++    if (inner->protocol == IPPROTO_TCP || inner->protocol == IPPROTO_UDP) {
++      struct flow_ports { u16 source; u16 destination; };
++      struct flow_ports* ports = (void*) inner + ihl;
++      if ((void*) (ports + 1) <= data_end) {
++        flow_hash ^= ((u32) ports->source << 16) | ports->destination;
++      }
++    }
++    flow_hash ^= flow_hash >> 16;
++    flow_hash *= 0x7feb352d;
++    flow_hash ^= flow_hash >> 15;
++    flow_hash *= 0x846ca68b;
++    flow_hash ^= flow_hash >> 16;
++    bpf_set_hash(skb, flow_hash ? flow_hash : 1);
++  }
++
+   /* Continue Processing*/
+   bpf_debug("TC Egress: QoS classification complete, passing to qdisc");
+   return TC_ACT_OK;

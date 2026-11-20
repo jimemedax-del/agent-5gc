@@ -1,0 +1,51 @@
+# Candidate build for R3 native-QoS verification; the running UPF is unaffected.
+# Context: pinned OAI UPF plus its pinned build/common-build and common-src.
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE} AS builder
+ENV DEBIAN_FRONTEND=noninteractive TZ=Asia/Shanghai IS_DOCKERFILE=1 OAI_BUILD_JOBS=2 CMAKE_BUILD_PARALLEL_LEVEL=2
+RUN apt-get update && apt-get install -y --no-install-recommends cmake psmisc git ca-certificates python3 patch \
+    && rm -rf /var/lib/apt/lists/* \
+    && git config --global http.sslVerify true
+# Bound all upstream helper builds without disabling TLS or changing datapath code.
+RUN printf '#!/bin/sh\nprintf "%%s\\n" "${OAI_BUILD_JOBS:-2}"\n' > /usr/local/bin/nproc \
+    && chmod 755 /usr/local/bin/nproc
+WORKDIR /openair-upf
+COPY . .
+RUN python3 r3-dependency-cache.py
+RUN patch --batch --fuzz=0 -p1 < r3-generic-xdp.patch
+RUN patch --batch --fuzz=0 -p1 < r3-pfcp-qos-interop.patch
+RUN patch --batch --fuzz=0 -p1 < r3-native-qos-link.patch
+RUN patch --batch --fuzz=0 -p1 < r3-native-flow-queue.patch
+WORKDIR /openair-upf/build/scripts
+RUN ./build_upf --install-deps --force
+RUN ./build_upf --clean --Verbose --build-type Release --jobs \
+    && ldd /openair-upf/build/upf/build/upf \
+    && mv /openair-upf/build/upf/build/upf /openair-upf/build/upf/build/oai_upf
+
+FROM ${BASE_IMAGE} AS runtime
+ENV DEBIAN_FRONTEND=noninteractive TZ=Asia/Shanghai
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates tzdata psmisc net-tools iproute2 iputils-ping ethtool arping \
+    libllvm18 libnl-3-200 libnl-route-3-200 sudo iptables netbase \
+    libgssapi-krb5-2 libldap2 libconfig++9v5 librtmp1 libpsl5t64 libnghttp2-14 \
+    libcurl3t64-gnutls libboost-thread1.83.0 libelf1t64 libcap2 libzstd1 python3 tcpdump \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /usr/local/lib/ /usr/local/lib/
+COPY --from=builder /openair-upf/build/ext/libbpf/src/libbpf.so.1 /usr/local/lib/
+WORKDIR /openair-upf/bin
+COPY --from=builder /usr/local/sbin/bpftool /openair-upf/build/upf/build/oai_upf \
+    /openair-upf/build/upf/build/upf_app/kernel/CMakeFiles/qer_tc.dir/tc/qer_tc_kern.c.o \
+    /openair-upf/scripts/entrypoint.sh /openair-upf/scripts/healthcheck.sh ./
+RUN ldconfig && ldd ./oai_upf && ldd ./bpftool \
+    && ! ldd ./oai_upf | grep 'not found' \
+    && ! ldd ./bpftool | grep 'not found'
+WORKDIR /openair-upf/etc
+COPY --from=builder /openair-upf/etc/config.yaml ./config.yaml
+ARG SOURCE_COMMIT
+LABEL org.opencontainers.image.source="https://github.com/openairinterface/oai-cn5g-upf" \
+      org.opencontainers.image.revision="${SOURCE_COMMIT}" \
+      org.opencontainers.image.description="R3 native QoS experimental candidate"
+WORKDIR /openair-upf
+EXPOSE 2152/udp 8805/udp
+ENTRYPOINT ["/openair-upf/bin/oai_upf"]
+CMD ["-c", "/openair-upf/etc/config.yaml", "-o"]

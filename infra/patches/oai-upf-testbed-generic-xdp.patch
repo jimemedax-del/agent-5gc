@@ -1,0 +1,47 @@
+--- a/src/upf_app/user/ProgramLifeCycle.hpp
++++ b/src/upf_app/user/ProgramLifeCycle.hpp
+@@ -10,6 +10,7 @@
+ #include <linux/if_link.h>
+ #include <net/if.h>
+ #include <errno.h>
++#include <cstdlib>
+ #include <string.h>
+ #include <functional>
+ #include <memory>
+@@ -343,14 +344,17 @@
+     int ret              = -1;
+     const char* mode_str = "unknown";
+ 
+-    // First try: Native mode (best performance)
++    // Testbed opt-in: generic XDP avoids changing the host-side CNI veth.
++    const char* requested_mode = std::getenv("OAI_XDP_MODE");
++    const bool force_skb = requested_mode && strcmp(requested_mode, "skb") == 0;
+     ret = bpf_xdp_attach(
+-        if_index, prog_fd, xdp_flags_ | XDP_FLAGS_DRV_MODE, nullptr);
++        if_index, prog_fd,
++        xdp_flags_ | (force_skb ? XDP_FLAGS_SKB_MODE : XDP_FLAGS_DRV_MODE), nullptr);
+     bool tried_native = (ret != 0);
+ 
+     if (ret == 0) {
+-      mode_str                                      = "native (driver mode)";
+-      interface_native_xdp_[std::string(interface)] = true;
++      mode_str = force_skb ? "SKB (explicit testbed mode)" : "native (driver mode)";
++      interface_native_xdp_[std::string(interface)] = !force_skb;
+     } else if (ret == -EOPNOTSUPP || ret == -95) {
+       // Native mode not supported, try SKB mode (software fallback)
+       Logger::upf_app().warn(
+@@ -667,7 +671,13 @@
+         const std::vector<uint32_t>& interfaces = section_entry.second;
+ 
+         for (uint32_t if_index : interfaces) {
+-          int ret = bpf_xdp_attach(if_index, -1, xdp_flags_, nullptr);
++          char interface_name[IF_NAMESIZE] = {};
++          if_indextoname(if_index, interface_name);
++          auto mode = interface_native_xdp_.find(interface_name);
++          const uint32_t flags = xdp_flags_ | (
++              mode != interface_native_xdp_.end() && !mode->second ?
++                  XDP_FLAGS_SKB_MODE : XDP_FLAGS_DRV_MODE);
++          int ret = bpf_xdp_attach(if_index, -1, flags, nullptr);
+           if (ret) {
+             Logger::upf_app().error(
+                 "[%s] Failed to unlink XDP '%s' from ifindex %d", name_.c_str(),

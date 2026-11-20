@@ -1,0 +1,45 @@
+{
+  "log_level": {"general": "debug"},
+  "register_nf": {"general": false},
+  "http_version": 1,
+  "nfs": {
+    "upf": {
+      "host": "__POD_IP__",
+      "sbi": {"port": 8080, "api_version": "v1", "interface_name": "eth0"},
+      "n3": {"interface_name": "eth0", "port": 2152},
+      "n4": {"interface_name": "eth0", "port": 8805},
+      "n6": {"interface_name": "upfn6"},
+      "n9": {"interface_name": "eth0", "port": 2152}
+    },
+    "smf": {
+      "host": "free5gc-helm-free5gc-smf-service.free5gc.svc.cluster.local",
+      "sbi": {"port": 8080, "api_version": "v1", "interface_name": "eth0"},
+      "n4": {"port": 8805, "interface_name": "eth0"}
+    }
+  },
+  "upf": {
+    "support_features": {
+      "enable_bpf_datapath": true,
+      "enable_qos": true,
+      "enable_urr": false,
+      "enable_bar": false,
+      "enable_mar": false,
+      "enable_snat": false,
+      "enable_fr": false,
+      "enable_eth_pdu": false
+    },
+    "remote_n6_gw": "169.254.77.2",
+    "upf_info": {
+      "sNssaiUpfInfoList": [{"sNssai": {"sst": 1, "sd": "010203"}, "dnnUpfInfoList": [{"dnn": "internet"}]}]
+    },
+    "datapath_configuration": {
+      "max_pdu_sessions": 16,
+      "max_pdrs_per_pdu_session": 8,
+      "max_fars_per_pdu_session": 8,
+      "max_qers_per_pdu_session": 8,
+      "max_upf_interfaces": 4,
+      "max_upf_redirect_interfaces": 2
+    }
+  },
+  "dnns": [{"dnn": "internet", "pdu_session_type": "IPV4", "ipv4_subnet": "10.60.0.0/16"}]
+}

@@ -1,0 +1,22 @@
+--- a/src/upf_app/control/SessionProgramManager.cpp
++++ b/src/upf_app/control/SessionProgramManager.cpp
+@@ -2431,7 +2431,7 @@
+      * Otherwise every session overwrites the same entry.
+      *
+      */
+-    uint32_t arp_key = ip_for_mac_lookup;  // = gNB IP in kernel byte order
++    uint32_t arp_key = gnb_ip;  // Kernel encapsulation is keyed by gNB, not its gateway
+ 
+     // Update ARP table in BPF map
+     auto arp_table_map = upf_xdp_program->GetMapByName("arp_table_map");
+--- a/src/upf_app/kernel/tc/qer_tc_kern.c
++++ b/src/upf_app/kernel/tc/qer_tc_kern.c
+@@ -267,7 +267,7 @@
+   /* Check if XDP passed valid metadata */
+   if ((void*) (qos_class_metadata + 1) > data) {
+     bpf_debug("Error: Failed to load QoS metadata from XDP");
+-    return TC_ACT_SHOT;
++    return TC_ACT_OK;
+   }
+ 
+   bpf_debug(

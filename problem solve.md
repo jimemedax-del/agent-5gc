@@ -1324,3 +1324,29 @@ UE1 汇总为 29,424,000 字节，逐秒接收区间合计只有 18,142,800 字�
 初版 QoS 采集器把容器查询失败压成 registered/active=false，可能误写成实际未注册/未激活。现改为 unavailable、对应状态为 null，并保留读取错误；预检明确拒绝查询不可用状态。本次管理通路恢复不构成业务性能或 QoS 验收，恢复快照后仍须复查通路、接入和真实业务。
 
 证据见 [管理连接诊断](results/20261119-r3-native-qos/k3s-tunnel-diagnostics.json)、[会话读取错误](results/20261119-r3-native-qos/post-snapshot-session-diagnostics.json)、[受控操作](results/20261119-r3-native-qos/vm3-agent-reconnect.json)、[原维护任务状态](results/20261119-r3-native-qos/vm3-reconnect-task-status.json)、[临时任务清理及原 Pod 比较](results/20261119-r3-native-qos/vm3-reconnect-final.json)及[演练前健康基线](results/20261119-r3-native-qos/drill-baseline.json)。
+
+---
+
+# PS-016：OAI UPF 与现有单 CNI、策略路径及测量工具的适配
+
+2026-11-20，适用 R3.S5。候选固定为 OAI `51aaa508`，实际控制面为 PCF `df6c0daa`、SMF `2232d299`。当前问题、修复与原始材料均归入 [本次验证目录](results/20261120-r3-native-qos-validation/)，业务结论统一见[在线编排模块](docs/online-nf-orchestration.md#原生-qos-替换与受控验证2026-11-20)。
+
+- **原环境的状态残留。** UE 仍显示注册和会话激活，实际 Ping 全丢；gNB 已报 `AMF context not found with id: 0`。重建接入时还发现新旧 gNB 同时存活的退出窗口会再次破坏上下文，因此先停止旧接入、等待退出，再依次启动 gNB、UE。真实双 UE 业务恢复后才切换候选。外部最初触发原因未归因，不能仅凭关机历史下结论。见 `stale-access-recovery.json`、`original-forwarding-recovered.json`。
+- **构建与下载。** Windows Git archive 首次导出带 CRLF，Linux shebang 无法执行；改为强制 LF 从固定 Git 对象导出。Docker Hub 和 Git clone 下载曾失败，改用固定 Digest 的 Ubuntu 官方 ECR 镜像，以及校验提交与哈希的官方 GitHub 源码缓存；保持 TLS 验证。构建失败日志保留，后续构建及源补丁重放单独记录。归档器拒绝依赖缓存不完整的情况。
+- **策略输入和默认路径。** 直接插入 Mongo 的整数字段被编码成 BSON int32，而部署的 PCF 断言 float64；修正类型后又遇到缺失配套计费记录引发的 nil 断言。本轮撤销该临时数据，使用正常 N5 策略授权接口。PCF 的无 SUPI 查询遍历可能覆盖前一个 UE 的匹配结果，请求须包含真实 SUPI 与当前 UE IP。SMF 的 `ContainsDNAI("")` 要求 UPF 的 DNAI 列表为空，原列表仅含 `mec`，使无路由变更的专用 PCC 规则找不到路径；窗口内临时移除该列表，保留原配置用于收尾恢复。见 `control-gbr-diagnostic.json`、`smf-default-path-adaptation.json`、`af-policy-create-fix1.json`。
+- **跨节点 N3 回程。** 上行已解封并 NAT 出网，回包进入 N6 后被丢弃。源码与 BPF 表共同证明：控制代码把下一跳网关 IP 作为 ARP 表键，封装代码却按 gNB IP 查找。临时添加正确键后 Ping 立即恢复，再将键修复写入源码补丁。另修复 N6 TC 对无 QoS 元数据报文的误丢弃，并用显式 SKB XDP 模式适配 Pod 内 veth；未修改宿主机 CNI 接口、宿主机路由或 gtp5g 模块。见 `candidate-first-packet-diagnostic.json`、`candidate-n3-key-diagnostic.json` 及 `source-replay-check.json`。
+- **共享调度。** 原候选按虚拟网卡标称 10 Gbps 为每个会话建立父类，不能据此证明共享瓶颈下的保底。本轮增加可选的 UPF 内部测试链路容量和全局预算，流的 GBR/MBR 仍来自 PFCP QER；无 GBR 的流不再取 80% MBR 充当保障值。该补丁只验证当前双 UE 下行场景，不能外推为完整准入控制、任意规模或无线 SLA。
+- **媒体组件在线修改。** `competition-02` 中 N5 PATCH 返回 200，但 SMF 保留旧 PCC 规则，新增流与旧规则并存；撤销应用会话后，先前遗留规则仍可能生效。旧采集脚本的 `ok` 只表示完成执行和容器稳定，独立审计明确拒绝其作为 QoS 通过证据，见 `competition-02-audit.json`。本轮不更换控制面，重新建立干净 PDU 会话后，改用部署版本支持的删除/新建接口组合，并要求观察到旧原生 GBR 类消失后才继续；接收速率、角色交换与撤回恢复分别验证。该替代路径不等于 PATCH 或无缝更新已修复。
+- **测量口径。** 当前 iproute2 的 HTB 类打印忽略 `-j`，改保存原始文本；`competition-01` 作为采集失败保留。`iperf3 -O 2` 的接收汇总出现预热时间与有效接收字节口径不一致，`competition-02` 留作诊断，正式复测取消预热参数，直接使用完整接收窗口，并核对字节、秒数和速率。不能把诊断批的低估值或重新换算结果混入正式成绩。
+
+恢复虚拟机快照未在本轮得到验证；本次受控还原配置和业务回归不等于快照恢复演练。后续窗口开始时须同时核对 Pod/会话状态与真实业务，不能只看 Ready 或 `PS-ACTIVE`。
+
+
+**模拟接入时延补充（同日，仍属 R3.S5）。** 三批迭代的故障与修复保存在[时延验证目录](results/20261120-r3-native-qos-latency/)，结果统一见[方向模块](docs/online-nf-orchestration.md#模拟接入时延与原生排队验证2026-11-20)。
+
+- **带宽预留不能直接消除积压。** 原候选在 10 Mbps 共享负载下仍有近秒级成功响应及大量 1 秒连接/回显截止失败。先由 UPF 的 QER 类生命周期创建/撤销 `fq_codel`，成功响应 P99 降至数十毫秒，但仍有约 1%–4% 小请求失败。该改变保留 PFCP 信令中的 GBR/MBR，排队参数本身不是 5QI/PDB 或时延 SLA。
+- **GTP 隧道使内层业务聚在同一排队桶。** 只加叶队列时，多次请求下队列 `new_flow_count` 仍为 1。对本次生成的 IPv4/GTP-U/PDU 容器布局，原生 TC 分类器根据内层地址、协议及 TCP/UDP 端口设置流哈希；运行镜像的程序与 BPF 对象均与补丁重放/编译输入一致。复测出现多内层流激活，成功小请求 P99 大幅下降，带宽角色交换保留。此处不覆盖任意 GTP 扩展头、IPv6、分片或上行。
+- **残余失败保留。** 最终 `run-03/gbr-6-2/round-1.json` 的 UE2 有 3 次 `connect_timeout`，各约 1 秒；最终批另有 6/4,500 个 ICMP 回包未收到。具体丢失点、迟到与触发原因尚未逐包归因，不能直接归为哈希碰撞或全部算作链路丢包，也不能把成功请求的 P99 当作含失败请求的上界。后续须补关联 SYN/SYNACK、内层流与队列的细粒度证据，再推进时延合同和长期验证。
+- **测量和审计语义修正。** UE 镜像缺少高精度 Perl 模块，使用临时静态 C 客户端，单调时钟、50 ms 人工延时、错误载荷和 1 秒超时检查通过。首批 `ping -c 150 -w 17` 在有截止时间时按回包目标等待，拥塞下可发送超过 150 次；按原始实际发/收数对账，后两批移除 `-w` 并固定发送 150 次。策略替换后 QFI 可由 2 递增为 3；接收端排空可超过 25 秒，须核对真实时间与字节而非硬截断；加入叶队列后类输出增加 `leaf` 字段。初版审计拒绝文件保留，修正这些解析假设后重审，未改原始业务结果；成功回包字节从 64 篡改为 63 的独立副本仍被拒绝。上行经代理的结束等待也可能拉长接收汇总，本轮恢复检查采用完整字节送达，不报稳态上行速率。
+
+三个窗口均完成配置恢复及真实业务回归；最终节点、原配置/镜像/内核、空闲队列与原路由正常。运行时临时资源与自有进程已清理，固定镜像和原始材料保留。所有结论仍限于当前模拟路径，不记为无线 SLA、正式两关或虚拟机快照恢复演练通过。
