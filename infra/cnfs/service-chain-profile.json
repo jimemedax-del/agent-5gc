@@ -25,12 +25,14 @@
     "infra/cnfs/m1-proxy.yaml": "260c822b06961ccce2a48f7347d963baa37471cd03442035343ba4c2fae84687",
     "infra/cnfs/m1-images.json": "fa24126b4c27f4aed9bcb9a08fc1878105296bc19817fce21215630a37a32f18",
     "scripts/cnf-networkpolicy.py": "5712c4f50512a068ac5375e488b7597c01d5d552478bebb94c487865b55584ae",
-    "scripts/cnf-m1.py": "c9d42bd97307f1de7e806ac01bd423f2d81fbe88fc9a0a8c502060a6c47aefc7",
+    "scripts/cnf-m1.py": "2c7dc97c9b2385a5e743612cf4ded2cc96da46e7517c0da89d4ea5e8af7e1855",
     "scripts/cnf-m2.py": "54ecc11f19adb70bfdc6b0ce5c1875aae0298e1301432446497260b37c28b391",
     "scripts/cnf-m3.py": "c97f9739842b625cc3a6a60949ea282665d843e02949d68463ae636ce7ff14a9",
     "scripts/cnf-m4.py": "0fb07e9efb3ff995acadf830242b16cd92de32bc7dae142da1810cdd557cd5fa",
-    "scripts/free5gc-profile.py": "e2edc4ed91ac93ff28c7c7ba285fbb4e4363192a3570807f53b361340ea00822",
+    "scripts/free5gc-profile.py": "6f59696e1e907e2a6a13383ce6b129a191eed6c38de00579608b0c08dc016df6",
     "infra/profiles/free5gc-3node-no-multus-v1.json": "509fa93ca85de74f9a57a503edd938e663f8e0b27b9f8dace6f97790535903d4",
-    "scripts/ping-evidence.py": "bf23757a201b5404c3517bb2af98b669d06cc0de95321cb210fd2868863cf558"
+    "scripts/ping-evidence.py": "bf23757a201b5404c3517bb2af98b669d06cc0de95321cb210fd2868863cf558",
+    "scripts/upf-runtime.py": "0b007e8a603f406274165e066f7e7ba9f2c3a37cf6a753857d2f7a89ebd20aef",
+    "infra/upf/native-qos-development.json": "f89246bfa0165f7dedf2709a6f1e0a5b1ca4a470344fd1c62c2107c51ccbda31"
   }
 }

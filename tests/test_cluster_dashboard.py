@@ -175,6 +175,15 @@ def activity_fixture():
 
 
 class ActivityTests(unittest.TestCase):
+    def test_native_upf_n6_counters_are_shown_with_their_own_scope(self):
+        old,cur=activity_fixture()
+        for raw in [old,cur]:
+            raw['telemetry'][2]['interfaceStats'][0]['name']='upfdata'
+        cur['telemetry'][2]['interfaceStats'][0]['rxBytes']+=1250000
+        data=build(cur,old)
+        observed=next(o for link in data['trafficLinks'] for o in link['observations'] if o['interface']=='upfdata')
+        self.assertIn('N6 veth',observed['scope'])
+
     def test_direction_and_ue_isolation(self):
         for reverse in (False, True):
             old, cur = activity_fixture()

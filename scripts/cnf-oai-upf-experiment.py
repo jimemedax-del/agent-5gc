@@ -65,7 +65,7 @@ def renew():
     return result
 
 
-def switch(image, test_capacity=None, flow_fq_codel=False):
+def switch(image, test_capacity=None, flow_fq_codel=False, config_map='r3-oai-upf-candidate', baseline_id=None):
     window()
     assert image.startswith('docker.io/local/oai-upf@sha256:'), 'Use the imported immutable candidate'
     old = json.loads((ROOT / ('rollback/Deployment--' + UPF + '.json')).read_text())
@@ -89,8 +89,10 @@ def switch(image, test_capacity=None, flow_fq_codel=False):
     if flow_fq_codel:
         container['env'].append({'name': 'OAI_QOS_FLOW_FQ_CODEL', 'value': '1'})
     pod['containers'] = [container]
-    pod['volumes'] = [{'name': 'r3-candidate', 'configMap': {'name': 'r3-oai-upf-candidate', 'defaultMode': 365}}]
+    pod['volumes'] = [{'name': 'r3-candidate', 'configMap': {'name': config_map, 'defaultMode': 365}}]
     spec['template'].setdefault('metadata', {}).setdefault('annotations', {})['r3-qos-window'] = MARKER
+    if baseline_id:
+        spec['template']['metadata']['annotations']['r3-upf-baseline'] = baseline_id
     patch = [{'op': 'replace', 'path': '/spec', 'value': spec}]
     return kube('patch', 'deployment', UPF, '--type=json', '-p', json.dumps(patch)).stdout
 

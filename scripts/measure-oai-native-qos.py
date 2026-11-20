@@ -56,13 +56,15 @@ def media(gbr):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--marker', default='899212ebdbc04320af2141c512a8aef8')
+    parser.add_argument('--image', default='docker.io/local/oai-upf@sha256:1d1ff235c2765c5cc7fb83e050f4ad97deeec003dc6c81505367a9258637dd53')
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=False)
     window = json.loads((Path.home() / '.work/cnf-native-qos/window.json').read_text())
-    assert window['marker'] == '899212ebdbc04320af2141c512a8aef8'
+    assert window['marker'] == args.marker
     deployment = json.loads(kube('get', 'deploy', 'free5gc-helm-free5gc-upf-upf', '-o', 'json'))
     container = deployment['spec']['template']['spec']['containers'][0]
-    assert container['image'] == 'docker.io/local/oai-upf@sha256:1d1ff235c2765c5cc7fb83e050f4ad97deeec003dc6c81505367a9258637dd53'
+    assert container['image'] == args.image
     assert {'name': 'OAI_QOS_TEST_CAPACITY_KBPS', 'value': '10000'} in container['env']
     service = json.loads(kube('get', 'svc', 'free5gc-helm-free5gc-pcf-service', '-o', 'json'))
     base = 'http://' + service['spec']['clusterIP'] + ':8080'

@@ -143,7 +143,7 @@ def main():
                     address = initial['sessions'][ue]['ip']
                     seid = next(q['seid'] for q in qers if any(p['ueIp'] == address for p in q['pdrRefs']))
                     blocks = [b for b in classes.split('\n\n') if re.search(
-                        r'parent 1:' + format(seid, 'x') + r' prio 0 rate ' + str(targets[ue]) + r'Mbit ceil 8Mbit', b)]
+                        r'parent 1:' + format(seid, 'x') + r'(?: leaf \S+)? prio 0 rate ' + str(targets[ue]) + r'Mbit ceil 8Mbit', b)]
                     checks['nativeClassRatesAndCounters'] &= len(blocks) == 1 and bool(re.search(r'Sent [1-9]\d* bytes [1-9]\d* pkt', blocks[0]))
         rates[phase] = {ue: {'min': min(v), 'mean': sum(v) / len(v), 'max': max(v)} for ue, v in values.items()}
     checks['priorityRolesReversed'] = (rates['gbr-6-2']['ue1']['min'] > rates['gbr-6-2']['ue2']['max']

@@ -113,6 +113,19 @@ def cluster():
         base = ['kubectl', '--request-timeout=8s', '-n', 'free5gc', 'exec', p['name'], '--']
         upf = {'pod': p, 'nativeSwitch': command(base + ['cat', '/proc/gtp5g/qos']),
                'interfaces': command(base + ['ip', '-j', '-4', 'addr', 'show'])}
+        if 'UPF_RUNTIME_SOURCE' in globals():
+            scope={};exec(UPF_RUNTIME_SOURCE,scope)
+            def run_upf(*args):
+                result=command(['kubectl','--request-timeout=8s',*args])
+                if not result['ok']:raise RuntimeError(result.get('stderr',result.get('error')))
+                return result['stdout']
+            try:
+                runtime=scope['observe'](run_upf,UPF_PROFILE,UPF_SUPPORT)
+                upf['runtime']=runtime
+                upf['nativeSwitch']={'ok':True,'code':0,'stdout':runtime['signature'],'stderr':''}
+            except (ValueError,RuntimeError,KeyError) as error:
+                upf['runtime']={'operational':False,'error':str(error)}
+                upf['nativeSwitch']={'ok':False,'stdout':'','stderr':str(error)}
     return {'clusterUid': cluster_uid, 'maintenanceWindow': (Path.home() / '.work/cnf-native-qos/window.json').exists(),
             'nodes': sorted(nodes, key=lambda n: n['name']),
             'pods': sorted(pods, key=lambda p: (p['namespace'], p['name'])),

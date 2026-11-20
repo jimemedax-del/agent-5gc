@@ -13,6 +13,35 @@ def run(*args):
 routes = json.loads(subprocess.check_output(['ip', '-j', 'route', 'show', 'default']))
 assert len(routes) == 1 and routes[0]['dev'] == 'eth0', 'Expected the existing single-CNI Pod'
 ue_pool = '10.60.0.0/16'
+# A container can restart inside the same Pod network namespace. Reset only
+# our verified N6 pair and its N3 attachment; the host namespace is untouched.
+links = {v['ifname']: v for v in json.loads(subprocess.check_output(['ip', '-j', '-d', 'link', 'show']))}
+if 'upfn6' in links or 'upfdata' in links:
+    assert {'upfn6', 'upfdata'} <= set(links), 'Incomplete pre-existing N6 pair'
+    for name, address in [('upfn6', '169.254.77.1'), ('upfdata', '169.254.77.2')]:
+        assert links[name].get('linkinfo', {}).get('info_kind') == 'veth', 'Foreign N6 interface'
+        addresses = json.loads(subprocess.check_output(['ip', '-j', '-4', 'addr', 'show', 'dev', name]))
+        assert [a['local'] for a in addresses[0].get('addr_info', [])] == [address], 'Foreign N6 address'
+    run('ip', 'link', 'set', 'dev', 'eth0', 'xdpgeneric', 'off')
+    qdiscs = json.loads(subprocess.check_output(['tc', '-j', 'qdisc', 'show', 'dev', 'eth0']))
+    for qdisc in qdiscs:
+        if qdisc.get('root') and qdisc['kind'] != 'noqueue':
+            assert qdisc['kind'] == 'htb' and qdisc['handle'] == '1:', 'Foreign root queue'
+            run('tc', 'qdisc', 'del', 'dev', 'eth0', 'root', 'handle', '1:')
+    rules = json.loads(subprocess.check_output(['ip', '-j', 'rule', 'show']))
+    for priority, arguments in [(80, ['iif', 'upfdata', 'lookup', 'main']),
+                                (90, ['from', ue_pool, 'lookup', '60'])]:
+        rows = [r for r in rules if r.get('priority') == priority]
+        if rows:
+            assert len(rows) == 1, 'Ambiguous owned routing priority'
+            row = rows[0]
+            source = row.get('src', '')
+            if '/' not in source and 'srclen' in row:
+                source += '/' + str(row['srclen'])
+            assert ((priority == 80 and row.get('iif', row.get('iifname')) == 'upfdata' and row['table'] in ('main', 254)) or
+                    (priority == 90 and source == ue_pool and row['table'] in (60, '60'))), 'Foreign routing rule'
+            run('ip', 'rule', 'del', 'priority', str(priority), *arguments)
+    run('ip', 'link', 'del', 'upfn6')
 run('ip', 'link', 'add', 'upfn6', 'type', 'veth', 'peer', 'name', 'upfdata')
 for interface, address in [('upfn6', '169.254.77.1/30'), ('upfdata', '169.254.77.2/30')]:
     run('ip', 'addr', 'add', address, 'dev', interface)
@@ -33,7 +62,11 @@ run('ip', 'rule', 'add', 'priority', '80', 'iif', 'upfdata', 'lookup', 'main')
 run('ip', 'rule', 'add', 'priority', '90', 'from', ue_pool, 'lookup', '60')
 # Reverse NAT returns through the peer, entering N6 XDP before GTP encapsulation.
 run('ip', 'route', 'add', ue_pool, 'via', '169.254.77.1', 'dev', 'upfdata')
-run('iptables', '-t', 'nat', '-A', 'POSTROUTING', '-s', ue_pool, '-o', 'eth0', '-j', 'MASQUERADE')
+nat_rule = ['POSTROUTING', '-s', ue_pool, '-o', 'eth0', '-j', 'MASQUERADE']
+existing = subprocess.run(['iptables', '-t', 'nat', '-C', *nat_rule], capture_output=True)
+assert existing.returncode in (0, 1), 'NAT inspection failed'
+if existing.returncode == 1:
+    run('iptables', '-t', 'nat', '-A', *nat_rule)
 Path('/sys/fs/bpf').mkdir(exist_ok=True)
 if subprocess.run(['mountpoint', '-q', '/sys/fs/bpf']).returncode:
     run('mount', '-t', 'bpf', 'bpf', '/sys/fs/bpf')

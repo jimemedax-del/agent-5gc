@@ -3,6 +3,7 @@
 import argparse
 from datetime import datetime, timezone
 import hashlib
+import importlib.util
 import ipaddress
 import json
 from pathlib import Path
@@ -185,10 +186,16 @@ def upf_observation(out, label, upf):
 
 def path_counters(text):
     for line in text.splitlines():
-        if line.strip().startswith('upfgtp:'):
+        if line.strip().startswith(('upfgtp:', 'upfdata:')):
             fields = line.split(':', 1)[1].split()
             return int(fields[0]), int(fields[8])
-    raise RuntimeError('Missing UPF gtp5g interface counters')
+    raise RuntimeError('Missing UPF inner-data interface counters')
+
+
+def upf_memory_bytes(upf, host_view=False):
+    spec=importlib.util.spec_from_file_location('m1_upf_memory',ROOT/'scripts/upf-runtime.py')
+    runtime=importlib.util.module_from_spec(spec);spec.loader.exec_module(runtime)
+    return runtime.memory_bytes(lambda *a:kube(*a,timeout=5).stdout,upf,host_view)
 
 
 def verify_image_lock(pod, expected):
@@ -285,8 +292,7 @@ def probe(out):
                 current = snapshot()
                 save(out, 'guard-pods.json', current)
                 assert_steady(state, current)
-                memory = int(kube('-n', CORE, 'exec', upf, '--', 'cat',
-                                  '/sys/fs/cgroup/memory.current', timeout=5).stdout)
+                memory = upf_memory_bytes(upf)
                 samples.append({'time': now(), 'upfMemoryBytes': memory})
                 if memory >= 512 * 1024 ** 2:
                     raise RuntimeError('UPF reached the 512 MiB stop threshold')

@@ -1,6 +1,6 @@
 # 网络功能在线编排第一版的方向调整与后续工作
 
-> 更新于 2026-11-20，适用路线 R3。完整清理见第 5.3 节；候选 UPF 的实际替换、原生下行 QoS 结果与恢复见第 5.4 节。
+> 更新于 2026-11-20，适用路线 R3。完整清理见第 5.3 节；第 5.4 节保留专项测试及恢复记录，并登记用户最新决定：采用已验证的 OAI 原生 QoS UPF 作为常驻开发底座。
 > 本文集中维护本次方向调整的实施方案、工作安排、阶段产出与后续问题。路线版本与阶段状态的主记录见[研究路线](03-research-roadmap.md)。
 
 ## 1. 调整依据与文档关系
@@ -122,6 +122,8 @@ flowchart TB
 ### 4.4 R3.S5 原生 QoS 验证
 
 该线与 S2—S4 并行开展准备和开发，同一张试验床同一时刻安排一类过流量工作。编排线的业务验收使用当前 UPF，QoS 专项使用独立实验窗口。
+
+2026-11-20 用户进一步决定常驻采用已验证的 OAI UPF，接受当前样本中的少量异常用于后续开发，无缝切换暂缓。自该决定实施后，“当前 UPF/恢复基线”指下方登记的原生 QoS 开发底座；此前专项“测后恢复原 free5GC”的记录是历史操作。正式两关及端到端 SLA 的证据边界继续保留，Agent 保障接口的实现与联合验收另行推进。
 
 虚拟机快照与恢复由用户在实际虚拟化平台中操作。正式换 UPF 前先完成一次快照—轻改—恢复演练，随后在快照窗口中切换 OAI eBPF/XDP UPF，依次验证关卡并恢复环境。每个窗口保存变更前后状态、验证结果和恢复证据，失败结果归档后再决定后续路径。
 
@@ -402,6 +404,35 @@ python scripts/cnf-agent.py schema --scope functional-preview
 
 **本轮恢复。** 三个独立窗口分别使用新鲜备份并已关闭，最终 5 份 Deployment、2 份 ConfigMap 和 UPF Service 与备份一致，原 UPF 镜像、内核、配置哈希及原生开关 0 已核对。双 UE 下行各约 20.27 Mbps，上行发送字节全部送达；上行代理接收汇总包含额外结束等待，本轮只据此验证完整送达，不作为稳态吞吐基准。最终 3 节点、24 Pod Ready，除受控重建的 UPF/SMF/双 UE 外，其余 20 个 Pod 身份和重启数一致。原 Agent 只读预检、UE1→edge / UE2→core 路由及空闲队列正常；临时导入 Pod、候选 ConfigMap、当次候选 ReplicaSet、回显服务、UE 测量程序和自有守护均已清理，共享锁可用。固定源码、镜像和原始数据继续保留。见[恢复对账](../results/20261120-r3-native-qos-latency/restoration-audit.json)、[最终回归](../results/20261120-r3-native-qos-latency/final-restoration-verification.json)、[运行残留复查](../results/20261120-r3-native-qos-latency/final-runtime-cleanup.json)及[汇总](../results/20261120-r3-native-qos-latency/summary.json)。这是配置级恢复，虚拟机快照恢复演练仍未验证。
 
+#### 原生 QoS 常驻开发底座（2026-11-20）
+
+**采用决定。** 用户明确表示前次 3 次超时可接受，要求直接更换到现有 QoS UPF，并以此作为后续开发基础，无需先实现无缝切换。本次按工程开发采用执行：保留异常原始记录，不把用户接受改写为“已经证明是测量误差”，不把未提供阈值的正式两关或无线/固定时延 SLA 登记为通过。研究目标和四类功能范围保持 R3；阶段当前状态统一见总路线。本节是当前运行基线，取代前文早期窗口“测试后默认恢复原 UPF”的运行安排。
+
+**常驻配置。** 当前仍只有一个运行 UPF，Deployment/Service 名称及 VM2 放置保留，镜像固定为前次最终候选 `docker.io/local/oai-upf@sha256:8e8e5bd2f3bb3e022fec64443e36d2ab341e4cad614146cf6a39d3291c078fe9`。配置登记在 [`native-qos-development.json`](../infra/upf/native-qos-development.json)，标识 `r3-oai-qos-development-v1`：继续使用已验证的 10,000 kbps 共享链路模型、原生 QER GBR/MBR 与 UPF 自主管理的流队列/内层分流，日常日志设为 info。独立 ConfigMap `free5gc-oai-upf-native` 固定入口、ARP 适配及运行配置，SMF 保留已验证的空 DNAI 列表兼容调整。两 UE 的 6/2 配额仅用于资格复验，复验结束已经撤回；日常由需求经 PCF→SMF→PFCP→UPF 下发相应策略，默认不永久写死一组用户配额。
+
+常驻部署是 Kubernetes 持久配置，Windows 终端或维护进程退出后继续运行。原镜像和原配置私有备份保留作回退依据，属于恢复材料，不是第二个运行后端。10 Mbps 是本开发基线的共享容量，不再沿用旧无约束双路各 20 Mbps 的验收预期，也不因此冻结业务需求、资源准入或 SLA 的新规则。
+
+**实施和复验。** [`promote-native-upf.py`](../scripts/promote-native-upf.py) 在共享维护锁内新建私有备份与独立失败回滚守护，按顺序停 UE/SMF、切换 UPF、恢复 SMF/UE。成功后登记采用结果、解除维护窗口并保留新 UPF。第二次采用的 24 个接收窗口及独立 PFCP/队列/业务审计全部通过：
+
+| 状态 | UE1 实收均值（Mbps） | UE2 实收均值（Mbps） |
+|---|---:|---:|
+| 无专用 GBR、共享竞争 | 4.630 | 4.633 |
+| GBR 6/2 | 6.483 | 2.780 |
+| 撤旧建新交换为 2/6 | 2.781 | 6.483 |
+| 撤回专用 GBR | 4.630 | 4.635 |
+
+12 个受保障接收窗口均达到相应 6/2 Mbps 请求，PFCP QER/PDR 与 UE、实际类速率/计数、交换及撤回对应；资格复验期间 Pod/容器身份和重启数稳定。见[复验原始数据](../results/20261120-r3-native-qos-promotion/qualification/)、[独立审计](../results/20261120-r3-native-qos-promotion/qualification-local-audit.json)和[采用结果](../results/20261120-r3-native-qos-promotion/adopted.json)。本次主要复验常驻生命周期、原生带宽与业务路径，前次时延观测和残余异常继续按上一节引用，不新增固定时延通过结论。
+
+为常驻补齐同 Pod 内的容器重启：入口先核对本 Pod 自有 N6 veth、路由和队列，再恢复网络配置，NAT 规则保持一条。首次尝试因 `ip -j rule` 把网段拆为 `src/srclen` 而误拒绝重启，已自动还原原 UPF，失败记录保留；修复后隔离环境连续初始化两次及实机容器重启均通过。实际 UPF Pod UID 保持、容器重启计数由 0→1，随后重建会话并完成上下行业务、原生 QoS 复验。见[重复初始化检查](../results/20261120-r3-native-qos-promotion/entrypoint-repeat-initialization-check.json)及[实机重启](../results/20261120-r3-native-qos-promotion/container-restart.json)。这不等同于保会话、无缝迁移或虚拟机快照恢复。
+
+**开发入口适配。** [`upf-runtime.py`](../scripts/upf-runtime.py) 统一核对固定镜像及实际镜像、配置源、运行开关、N3/N6 BPF 挂载与原生共享父类；已注册新基线后，意外回到原 UPF 会被识别为漂移。旧 `free5gc-profile.py verify`、当前 core/compose 预检及 QoS 只读采集支持新底座，旧 Helm 整网 apply 会拒绝覆盖已登记的原生基线。共享 CNF Profile 的受控工具哈希随兼容改动更新，并固定新校验器/开发配置输入；历史 Chart、Values 和原始实验记录保留。
+
+内存保护按执行进程自己的 cgroup 读取，兼容特权容器暴露完整层级的情况，保持 512 MiB 保护阈值；不会把宿主机总量或读取失败当作零。业务计数使用 OAI 的 N6 `upfdata` 边界，观测台标明接口开销，保留原 gtp5g 历史兼容。旧 compose/online/feedback 的代理 `tc` 保障写入在新底座上拒绝执行，避免混用；真正的 Agent 原生保障适配仍待开发。固定工具的不加外部限速路径回归已通过：将 UE1→core、UE2→edge，双 UE 实收约 4.595/4.639 Mbps，再恢复 UE1→edge、UE2→core、代理队列为空及严格预检。该回归只验当前共享链路上的连通/路径与恢复，不将旧 10 Mbps 单用户预期或未下发的代理上限记作通过。见[路径回归](../results/20261120-r3-native-qos-promotion/routing-regression-result.json)和[最终固定工具预检](../results/20261120-r3-native-qos-promotion/final-agent-inspect.json)。
+
+**当前收尾与维护。** 最终 3 节点、24 Pod Ready，除本次重建的 UPF/SMF/双 UE 外，其余 20 Pod 身份及重启数一致；配置变化限于 UPF Deployment、SMF 兼容 ConfigMap 和新增的原生 UPF ConfigMap。维护锁可用、窗口关闭、自有守护和测量进程退出，首次失败的运行资源与临时诊断随旧 Pod 清理；原生 UPF 和其固定 ConfigMap 则作为底座保留。观测台已适配并重启，11 项当前观测检查通过；本地代码检查 551 项中 550 通过、1 条件跳过。见[配置差异审计](../results/20261120-r3-native-qos-promotion/configuration-change-audit.json)、[运行收尾](../results/20261120-r3-native-qos-promotion/final-runtime-closure.json)、[观测台结果](../results/20261120-r3-native-qos-promotion/dashboard-native-state.json)、[自动检查](../results/20261120-r3-native-qos-promotion/final-offline-checks-551.log)及[汇总](../results/20261120-r3-native-qos-promotion/summary.json)。
+
+操作入口包含 `verify` 和显式 `rollback`。本次原配置备份位于 VM1 `/home/lhm/.work/native-qos-adoption-02/rollback`，归属标记及实际部署代码版本见[采用意图](../results/20261120-r3-native-qos-promotion/adoption-intent-02.json)，当前校验代码版本见固定工具预检记录。回退会还原备份中的 UPF、SMF 配置及接入工作负载并重建会话，不宣称无损；后续有配置/策略变更时须对照当时状态维护恢复记录，不能盲目套用历史备份。UPF Pod IP 变化后，SMF/UE 仍需按顺序重新连接；本轮已验证容器重启和受控重连，没有建立无缝更新要求。后续开发直接基于本常驻底座，优先推进功能编排和原生保障接口，异常跟踪、正式关卡及长期/全路径验证继续保留。
+
 #### 快照恢复演练与共享试验窗口
 
 新增 `scripts/cnf-native-qos.py`，应用逻辑位于 `services/cnf_agent/native_qos.py`。`capture` 保存新的只读基线；`preflight` 判断是否满足恢复演练准备条件，明确不授予换 UPF 或原生保障通过状态。输出文件采用独占创建，保留旧证据。
@@ -428,7 +459,7 @@ python scripts/cnf-native-qos.py preflight --inventory results/20261119-r3-nativ
 
 #### 后续交付边界
 
-编排侧继续推进识别与视频处理的选型提案、可独立验证实现及 YAML/执行适配；草案规则对齐后冻结。QoS 侧已有候选实换、双 UE 原生下行及模拟接入排队改善的限定证据；后续定位残余连接超时/未收回包，补真实业务全路径与目标合同，并处理 PATCH 原地更新、正式关卡口径及保障后端接入。快照恢复演练仍须实际验证。交接说明没有展开两关的具体判据，本轮不自行冻结或补造正式通过条件。保障后端接入与端到端结论继续遵守第 4 节的关卡关系。
+编排侧继续推进识别与视频处理的选型提案、可独立验证实现及 YAML/执行适配；草案规则对齐后冻结。QoS 侧已按用户决定常驻采用原生开发底座；后续直接基于该底座开发原生保障接口与功能编排，保留残余异常、真实业务全路径及正式关卡验证。PATCH/无缝更新暂缓，不作为当前开发前置。快照恢复演练仍须实际验证。交接说明没有展开两关的具体判据，本轮不自行冻结或补造正式通过条件。保障后端接入与端到端结论继续遵守第 4 节的关卡关系。
 
 ## 6. 当前工作入口
 
@@ -449,6 +480,6 @@ python scripts/cnf-native-qos.py preflight --inventory results/20261119-r3-nativ
 1. 定位并核对 V0.2.3 及配套原文，将已决范围对应到合同和验收项。
 2. 审查第 5.4 节已有的四类目录、结构化方案、校验器及离线实例预览，结合 V0.2.3 对齐规则并冻结实施版本。
 3. 对照已有识别与视频处理候选证据，明确选型、业务样本和处理目标，再推进服务封装、真实 YAML 与执行适配。
-4. 对齐 QoS 两关判据，并在后续窗口补充真实快照恢复演练、原地策略更新及所需的其他方向/端到端验证；补查残余连接超时与 ICMP 未收回包，使用本节已有下行和模拟时延证据限定后端能力。
+4. 基于已采用的原生 UPF 开发保障后端适配与联合链路；后续专项窗口恢复到本开发基线。异常、正式两关口径、其他方向/端到端验证及真实快照恢复演练继续跟踪；原地/无缝更新按用户要求暂缓。
 
 需在实施讨论中确认的内容包括识别引擎与特征、指标数值、复用与占用规则、容量不足判定、任务 2.1 正式成果的衔接，以及任务级正式指标的测量口径。相关提案和后续实现、验证结果在本文继续维护，阶段状态更新至总路线。

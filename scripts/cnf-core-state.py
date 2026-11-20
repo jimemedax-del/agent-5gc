@@ -18,6 +18,7 @@ def load(name, relative):
 
 m1 = load('core_state_m1', 'scripts/cnf-m1.py')
 live = load('core_state_sessions', 'scripts/cnf-planner-live.py')
+upf_runtime = load('core_upf_runtime', 'scripts/upf-runtime.py')
 
 
 def snapshot():
@@ -115,16 +116,16 @@ class Backend:
         state = snapshot()
         sessions = bindings(state)
         upf, _ = m1.one_pod(state, 'free5gc', 'free5gc-helm-free5gc-upf-upf')
-        qos = m1.kube('-n', 'free5gc', 'exec', upf, '--', 'cat', '/proc/gtp5g/qos').stdout.strip()
-        if qos != 'QoS Enable: 0':
-            raise RuntimeError('Native QoS setting differs from the accepted baseline')
-        memory = int(m1.kube('-n', 'free5gc', 'exec', upf, '--', 'cat', '/sys/fs/cgroup/memory.current').stdout)
+        runtime = upf_runtime.observe(lambda *args: m1.kube(*args).stdout)
+        qos = runtime['signature']
+        memory = upf_runtime.memory_bytes(lambda *a:m1.kube(*a).stdout,upf,host_view=runtime['kind']=='oai-native')
         if memory >= 536870912:
             raise RuntimeError('UPF memory guard exceeded')
         nodes = json.loads(m1.kube('get', 'nodes', '-o', 'json').stdout)['items']
         if len(nodes) != 3 or not all(any(condition['type'] == 'Ready' and condition['status'] == 'True'
                                          for condition in node['status'].get('conditions', [])) for node in nodes):
             raise RuntimeError('Expected three Ready nodes')
-        observation = {'pods': state, 'resources': resources(), 'bindings': sessions, 'nativeQos': qos}
+        observation = {'pods': state, 'resources': resources(), 'bindings': sessions, 'nativeQos': qos,
+                       'upfRuntime': runtime}
         m1.save(folder, 'observation.json', observation)
         return observation

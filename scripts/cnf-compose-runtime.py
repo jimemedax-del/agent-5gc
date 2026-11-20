@@ -90,6 +90,8 @@ def tc_commands(queues, *, update=False):
 
 
 def write_tc(pod,commands,folder):
+    runtime=f.core.upf_runtime.observe(lambda *a:m1.kube(*a).stdout)
+    need(runtime['legacyProxyQosAllowed'],'Legacy proxy QoS is disabled on the native UPF baseline; use the native policy backend')
     save(folder,'tc-batch.txt','\n'.join(commands)+'\n')
     args=['kubectl','-n',f.NS,'exec','-i',pod,'-c','queue','--','tc','-batch','-']
     run=subprocess.run(args,input='\n'.join(commands)+'\n',capture_output=True,text=True,timeout=15)
@@ -127,7 +129,7 @@ def protected_guard(reference):
         sessions=m1.kube('-n','free5gc','exec',binding['pod'],'--','./nr-cli',binding['supi'],'-e','ps-list',timeout=5).stdout
         need(f.legacy.live.session_record(binding['supi'],{'pod':binding['pod'],'podUID':binding['podUID'],'ip':binding['ip']},sessions)==binding,'Session changed')
     upf,_=m1.one_pod(reference['protected']['pods'],'free5gc','free5gc-helm-free5gc-upf-upf')
-    memory=int(m1.kube('-n','free5gc','exec',upf,'--','cat','/sys/fs/cgroup/memory.current',timeout=5).stdout)
+    memory=m1.upf_memory_bytes(upf,host_view=reference['protected'].get('upfRuntime',{}).get('kind')=='oai-native')
     need(memory<p.spec()['maximumUpfMemoryBytes'],'UPF memory guard')
     return {'at':p.now().isoformat(),'pods':actual,'upf_memory':memory}
 
@@ -283,8 +285,10 @@ def run(folder,requests,observation,plan,operation_id, *, unshaped=False):
             comparisons={}
             for r in requests:
                 value=receive_window(raw[r['user_slot']],5,25);cap=r['max_mbps']
+                native=observation.get('protected',{}).get('upfRuntime',{}).get('kind')=='oai-native'
                 comparisons[r['user_slot']]={**value,'cap_mbps':None if unshaped else cap,
-                    'passed':value['mbps']>=10 if unshaped else .8*cap<=value['mbps']<=1.15*cap}
+                    'criterion':'connectivity_on_native_shared_link' if native and unshaped else 'legacy_receiver_target',
+                    'passed':value['received_bytes']>0 if native and unshaped else value['mbps']>=10 if unshaped else .8*cap<=value['mbps']<=1.15*cap}
             save(folder,'verification.json',{'targets':comparisons,'paths':paths})
             need(all(v['passed'] for v in comparisons.values()),'Receiver target failed')
             summary.update(outcome='passed',targets=comparisons)

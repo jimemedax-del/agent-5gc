@@ -2,6 +2,7 @@
 import argparse
 import datetime as dt
 import hashlib
+import importlib.util
 import json
 from pathlib import Path
 import subprocess
@@ -65,7 +66,13 @@ def remote(host, source):
 
 def capture():
     source = COLLECTOR.read_text(encoding='utf-8')
-    cluster = remote('free5gc-vm-1', source + "\nprint(json.dumps(collect('cluster')))\n")
+    runtime_path=ROOT/'scripts/upf-runtime.py'
+    spec=importlib.util.spec_from_file_location('qos_capture_runtime',runtime_path)
+    runtime=importlib.util.module_from_spec(spec);spec.loader.exec_module(runtime)
+    profile,data=runtime.material()
+    prefix=('UPF_RUNTIME_SOURCE='+repr(runtime_path.read_text(encoding='utf-8'))+'\nUPF_PROFILE='+repr(profile)+
+            '\nUPF_SUPPORT='+repr(data)+'\n')
+    cluster = remote('free5gc-vm-1', prefix + source + "\nprint(json.dumps(collect('cluster')))\n")
     upf_host = remote('free5gc-vm-2', source + "\nprint(json.dumps(collect('host')))\n")
     report = {'version': 'r3-native-qos-inventory-v1', 'mode': 'observed', 'captureId': uuid4().hex,
               'cluster': cluster, 'upfHost': upf_host}
@@ -99,15 +106,19 @@ def preflight(report, now=None):
               'trafficIdle': all(s['idle'] is True for s in cluster['sessions'].values()),
               'noMaintenanceWindow': not cluster.get('maintenanceWindow', False),
               'acceptedUpf': bool(cluster['upf']) and cluster['upf']['pod']['node'] == 'worker-upf',
-              'nativeBaseline': bool(cluster['upf']) and cluster['upf']['nativeSwitch'].get('ok') is True
-                  and cluster['upf']['nativeSwitch'].get('stdout') == 'QoS Enable: 0'}
+              'nativeBaseline': bool(cluster['upf']) and cluster['upf']['nativeSwitch'].get('ok') is True and (
+                  cluster['upf']['nativeSwitch'].get('stdout') == 'QoS Enable: 0' or (
+                      cluster['upf'].get('runtime',{}).get('kind')=='oai-native' and
+                      cluster['upf']['runtime'].get('operational') is True))}
     host = report['upfHost']['host']
+    adopted=bool(cluster['upf']) and cluster['upf'].get('runtime',{}).get('kind')=='oai-native' and checks['nativeBaseline']
     return {'version': 'r3-qos-preflight-v1', 'inventoryRef': report['ref'], 'checks': checks,
             'readyForSnapshotDrill': all(checks.values()), 'readyForUpfSwap': False,
+            'adoptedDevelopmentBaseline':adopted,'readyForDevelopment':all(checks.values()),
             'candidatePrerequisites': {'btfAvailable': host['btfAvailable'],
                 'bpfKernelOptions': host['bpfKernelOptions'], 'bpftoolAvailable': host['bpftoolVersion']['ok']},
-            'pending': ['operator_vm_snapshots_and_restore_drill', 'pinned_oai_build_and_interface_adaptation',
-                        'aligned_gate1_gate2_criteria'],
+            'pending': ['operator_vm_snapshots_and_restore_drill', 'aligned_gate1_gate2_criteria']+(
+                [] if adopted else ['pinned_oai_build_and_interface_adaptation']),
             'gate1': 'not_tested', 'gate2': 'not_tested', 'nativeGuaranteeVerified': False}
 
 

@@ -11,7 +11,7 @@ DESCRIPTIONS = {
     'UDM': '统一数据管理：管理用户身份与订阅逻辑。',
     'UDR': '统一数据存储：提供订阅及策略数据查询。',
     'NRF': '网络功能注册与发现：记录核心网功能的服务位置。',
-    'PCF': '策略控制：提供策略决策；当前原生 5G QoS 未验收。',
+    'PCF': '策略控制：通过 SMF 下发 QoS 策略，具体能力以当前已验证范围为准。',
     'NSSF': '网络切片选择：提供切片选择相关服务。',
     'NEF': '网络能力开放：提供受控的外部能力接口。',
     'CHF': '计费功能：处理计费相关服务。',
@@ -72,7 +72,7 @@ def node_role(labels):
     if labels.get('5gc.free5gc.org/plane') == 'control':
         return 'VM1', '控制面与中心服务', '承载 k3s Server、核心网控制功能、数据库、代理和中心后端。'
     if labels.get('5gc.free5gc.org/plane') == 'user':
-        return 'VM2', '用户面转发', '承载 UPF 与 gtp5g 用户面隧道；负责 UE 数据转发。'
+        return 'VM2', '用户面转发', '承载 UPF 用户面转发与 QoS；具体实现以当前镜像和运行配置为准。'
     if labels.get('5gc.free5gc.org/role') == 'ran-test':
         return 'VM3', '模拟接入与边缘服务', '承载 UERANSIM gNB、两个 UE 和边缘业务后端。'
     return 'Node', '集群节点', '角色由当前 Kubernetes 标签决定。'
@@ -241,7 +241,7 @@ def build(raw, previous=None):
 def interface_observation(pod):
     interfaces = [i for i in pod.get('interfaceTraffic', []) if
                   (pod['component'] in ('UE1', 'UE2') and i['name'].startswith('uesimtun')) or
-                  (pod['component'] == 'UPF' and i['name'] == 'upfgtp')]
+                  (pod['component'] == 'UPF' and i['name'] in ('upfgtp', 'upfdata'))]
     if len(interfaces) != 1:
         return None
     i = interfaces[0]
@@ -253,7 +253,7 @@ def interface_observation(pod):
             'windowStart': i.get('windowStart'),
             'uplinkMbps': i['rxMbps'] if upf else i['txMbps'],
             'downlinkMbps': i['txMbps'] if upf else i['rxMbps'],
-            'scope': 'UPF 全用户 IP 接口总量' if upf else '该 UE 隧道内的全部 IP 业务'}
+            'scope': ('UPF N6 veth 全用户总量（含接口封装开销）' if i['name']=='upfdata' else 'UPF 全用户 IP 接口总量') if upf else '该 UE 隧道内的全部 IP 业务'}
 
 
 def compatible_windows(observations, at):

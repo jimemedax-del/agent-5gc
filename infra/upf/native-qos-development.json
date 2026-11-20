@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "profileId": "r3-oai-qos-development-v1",
+  "namespace": "free5gc",
+  "node": "worker-upf",
+  "image": "docker.io/local/oai-upf@sha256:8e8e5bd2f3bb3e022fec64443e36d2ab341e4cad614146cf6a39d3291c078fe9",
+  "configMap": "free5gc-oai-upf-native",
+  "sharedCapacityKbps": 10000,
+  "flowFqCodel": true,
+  "logLevel": "info",
+  "policyUpdate": "delete_then_create",
+  "adoption": "operator_accepted_development_baseline",
+  "acceptedEvidence": "results/20261120-r3-native-qos-latency/run-03-final-audit.json",
+  "radioSlaVerified": false,
+  "delaySlaVerified": false,
+  "legacyProxyQosAllowed": false,
+  "fileHashesLF": {
+    "infra/upf/oai-testbed-entrypoint.py": "6cbe65f2f023987878bbdd5e1936c2db104969aecf2a9fe01a42cd8198e5d011",
+    "infra/upf/oai-testbed-config.json": "8145acef947be6969a5151298afecd6a2cb89287016f2e0003ab87e112a549f3",
+    "infra/upf/oai-testbed-arping.py": "de1cf1a8c8123957ae3629148dddb8df52641b6101d49206d1b34472ed438326"
+  }
+}

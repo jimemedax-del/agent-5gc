@@ -78,7 +78,7 @@ def measure(pod, network=None):
             item['interfaceStats'] = []
             for link in links:
                 interface = link.get('ifname', '')
-                if not interface.startswith('uesimtun') and interface != 'upfgtp':
+                if not interface.startswith('uesimtun') and interface not in ('upfgtp', 'upfdata'):
                     continue
                 addresses = next((i['addresses'] for i in item.get('interfaces', [])
                                   if i['name'] == interface and i.get('index') == link.get('ifindex')), [])
@@ -90,7 +90,7 @@ def measure(pod, network=None):
                     'index': link['ifindex'], 'addresses': addresses, 'at': at,
                     'rxBytes': stats['rx']['bytes'], 'txBytes': stats['tx']['bytes'],
                     'rxPackets': stats['rx'].get('packets'), 'txPackets': stats['tx'].get('packets'),
-                    'source': 'ip -s -j link · Linux L3 interface counters'})
+                    'source': 'ip -s -j link · N6 veth interface counters' if interface == 'upfdata' else 'ip -s -j link · Linux L3 interface counters'})
         except (RuntimeError, subprocess.TimeoutExpired, OSError, ValueError, KeyError) as exc:
             item['interfaceStatsError'] = str(exc)[:250]
     if 'envoy' in name:

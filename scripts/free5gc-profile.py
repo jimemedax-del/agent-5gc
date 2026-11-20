@@ -19,6 +19,9 @@ ROOT = Path(__file__).resolve().parent.parent
 _ping_spec=importlib.util.spec_from_file_location('profile_ping_evidence',ROOT/'scripts/ping-evidence.py')
 ping_evidence=importlib.util.module_from_spec(_ping_spec)
 _ping_spec.loader.exec_module(ping_evidence)
+_upf_spec=importlib.util.spec_from_file_location('profile_upf_runtime',ROOT/'scripts/upf-runtime.py')
+upf_runtime=importlib.util.module_from_spec(_upf_spec)
+_upf_spec.loader.exec_module(upf_runtime)
 PROFILE_ID = 'free5gc-3node-no-multus-v1'
 PROFILE_PATH = ROOT / 'infra' / 'profiles' / f'{PROFILE_ID}.json'
 CONTROLLERS = {'Deployment', 'StatefulSet'}
@@ -279,6 +282,14 @@ def verify(profile, allow_tag_baseline=False):
     controllers = json.loads(run(['kubectl', '-n', ns, 'get', 'deployments,statefulsets', '-o', 'json']))['items']
     pods = json.loads(run(['kubectl', '-n', ns, 'get', 'pods', '-o', 'json']))['items']
     index, checks = image_index(profile), []
+    upf_controller = next(c for c in controllers if c['metadata']['name']==upf_runtime.UPF)
+    native = None
+    observed_upf = upf_runtime.observe(lambda *a:run(['kubectl',*a]))
+    if observed_upf['kind']=='oai-native':
+        native = observed_upf
+        native_profile,_ = upf_runtime.material()
+        index[native_profile['image']] = {'source':native_profile['image'],
+            'digest':native_profile['image'].split('@')[1],'role':'user'}
     for name, item in profile['workloads'].items():
         controller = next((c for c in controllers if c['metadata']['name'] == name), None)
         if controller is None or controller['spec'].get('replicas', 1) != 1:
@@ -304,7 +315,7 @@ def verify(profile, allow_tag_baseline=False):
         checks.append({'workload': name, 'node': pod['spec']['nodeName'], 'pod': pod['metadata']['name']})
     # Check actual host kernel visibility through the existing UPF, not label alone.
     modules = run(['kubectl', '-n', ns, 'exec', 'deployment/free5gc-helm-free5gc-upf-upf', '--', 'cat', '/proc/modules'])
-    if not re.search(r'^gtp5g ', modules, re.M):
+    if not native and not re.search(r'^gtp5g ', modules, re.M):
         raise ValueError('UPF host kernel module not loaded')
     for deployment, phrase in [('ueransim-gnb', 'NG Setup procedure is successful'),
                                ('ueransim-ue', 'Initial Registration is successful'),
@@ -319,7 +330,7 @@ def verify(profile, allow_tag_baseline=False):
     if not ping_evidence.zero_packet_loss(ping):
         raise ValueError('Tunnel packet loss')
     return {'workloads': checks, 'allowTagBaseline': allow_tag_baseline, 'tunnelTarget': target, 'ping': ping,
-            'pingIntervalSeconds':profile['verification'].get('pingIntervalSeconds',0.2)}
+            'pingIntervalSeconds':profile['verification'].get('pingIntervalSeconds',0.2),'upfRuntime':native}
 
 
 def stabilize_nrf_registrations(namespace):
@@ -333,6 +344,9 @@ def stabilize_nrf_registrations(namespace):
 def apply(args, profile, chart, out):
     if not args.confirm_disruption:
         raise ValueError('apply requires --confirm-disruption; it rebuilds UE sessions')
+    current=json.loads(run(['kubectl','-n',profile['namespace'],'get','deployment',upf_runtime.UPF,'-o','json']))
+    if current['spec']['template'].get('metadata',{}).get('annotations',{}).get('r3-upf-baseline'):
+        raise ValueError('Historical Helm apply is disabled on the native QoS development baseline; use its explicit maintenance/rollback workflow')
     if not os.access(__file__, os.X_OK):
         raise ValueError('chmod +x scripts/free5gc-profile.py before Helm post-rendering')
     ns, helm = profile['namespace'], helm_binary()
