@@ -153,6 +153,22 @@ class DeepSeekProvider:
         extraction,tokens,metadata=self._json_reply(context,max_tokens,ComposeExtraction)
         return ComposeReply(extraction=extraction,tokens=tokens,metadata=metadata)
 
+    def propose_functions(self, messages, catalog, observation, max_tokens):
+        from .functional import messages_ref
+        from .functional_contracts import FunctionalProposal, FunctionalReply
+        from .schemas import fingerprint
+        prompt = (PROMPTS / 'functional_propose.txt').read_text(encoding='utf-8')
+        context = [{'role': 'system', 'content': prompt + '\nJSON Schema:\n' +
+                    json.dumps(FunctionalProposal.model_json_schema(), ensure_ascii=False)},
+                   {'role': 'user', 'content': json.dumps({
+                       'messages': [m.model_dump(mode='json') for m in messages],
+                       'catalog': catalog.model_dump(mode='json'),
+                       'observation': observation.model_dump(mode='json'),
+                       'bindings': {'messages_ref': messages_ref(messages), 'catalog_ref': fingerprint(catalog),
+                                    'observation_ref': observation.ref}}, ensure_ascii=False)}]
+        proposal, tokens, metadata = self._json_reply(context, max_tokens, FunctionalProposal)
+        return FunctionalReply(proposal=proposal, tokens=tokens, metadata=metadata)
+
     def extract_online(self,messages,max_tokens):
         from .online_contracts import OnlineExtraction,OnlineReply
         prompt=(PROMPTS/'compose_extract.txt').read_text(encoding='utf-8')+'\n'+(PROMPTS/'online_extract.txt').read_text(encoding='utf-8')

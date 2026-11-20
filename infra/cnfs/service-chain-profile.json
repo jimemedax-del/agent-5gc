@@ -29,7 +29,7 @@
     "scripts/cnf-m2.py": "54ecc11f19adb70bfdc6b0ce5c1875aae0298e1301432446497260b37c28b391",
     "scripts/cnf-m3.py": "c97f9739842b625cc3a6a60949ea282665d843e02949d68463ae636ce7ff14a9",
     "scripts/cnf-m4.py": "0fb07e9efb3ff995acadf830242b16cd92de32bc7dae142da1810cdd557cd5fa",
-    "scripts/free5gc-profile.py": "7ca7d6ae67a8a2f337757f9c774b1c739a600b2de971ca8e1908cc4494151f6c",
+    "scripts/free5gc-profile.py": "e2edc4ed91ac93ff28c7c7ba285fbb4e4363192a3570807f53b361340ea00822",
     "infra/profiles/free5gc-3node-no-multus-v1.json": "509fa93ca85de74f9a57a503edd938e663f8e0b27b9f8dace6f97790535903d4",
     "scripts/ping-evidence.py": "bf23757a201b5404c3517bb2af98b669d06cc0de95321cb210fd2868863cf558"
   }

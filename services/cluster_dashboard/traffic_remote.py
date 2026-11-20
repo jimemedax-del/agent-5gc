@@ -2,6 +2,8 @@
 import concurrent.futures
 import datetime as dt
 import fcntl
+import http.client
+import io
 import json
 import math
 import os
@@ -48,9 +50,9 @@ def alive(directory):
     return bool(identity.get('tick') and tick(identity['pid']) == identity['tick'])
 
 
-def kubectl(args, timeout=12):
+def kubectl(args, timeout=12, binary=False):
     env = dict(os.environ, KUBECONFIG=str(Path.home() / '.kube' / 'config'))
-    result = subprocess.run(['kubectl', *args], capture_output=True, text=True,
+    result = subprocess.run(['kubectl', *args], capture_output=True, text=not binary,
                             timeout=timeout, env=env)
     if result.returncode:
         raise RuntimeError(result.stderr.strip()[-400:] or 'kubectl failed')
@@ -155,6 +157,8 @@ def dispatch(request, source):
                     fcntl.flock(experiment, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
                     raise RuntimeError('实验锁被其他任务占用，请等待其完成。')
+                if (Path.home() / '.work/cnf-native-qos/window.json').exists():
+                    raise RuntimeError('QoS 快照恢复窗口进行中，暂不启动业务实验。')
             directory.mkdir(exist_ok=False)
             info = dict(id=request['id'], config=request['config'], status='starting',
                         createdAt=now(), updatedAt=now(), startedAt=None, finishedAt=None,
@@ -181,6 +185,27 @@ def dispatch(request, source):
         raise ValueError('Unknown operation')
 
 
+def active_compose_routes(proxy):
+    raw = kubectl(['-n', 'cnf-agent-compose', 'exec', proxy['metadata']['name'], '-c', 'envoy', '--',
+                   'timeout', '4', 'bash', '-c',
+                   "exec 3<>/dev/tcp/127.0.0.1/9901; printf 'GET /config_dump HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3; cat <&3"], binary=True)
+    class Socket:
+        def makefile(self, *args):
+            return io.BytesIO(raw)
+    response = http.client.HTTPResponse(Socket())
+    response.begin()
+    if response.status != 200:
+        raise RuntimeError('无法读取代理运行时路由')
+    dump = json.loads(response.read())
+    active = [item for config in dump['configs'] if config['@type'].endswith('ListenersConfigDump')
+              for item in config.get('dynamic_listeners', [])]
+    if len(active) != 2 or any('error_state' in item or 'active_state' not in item for item in active):
+        raise RuntimeError('代理路由尚未生效或已拒绝')
+    return {item['active_state']['listener']['address']['socket_address']['port_value']:
+            item['active_state']['listener']['filter_chains'][0]['filters'][0]['typed_config']['cluster']
+            for item in active}
+
+
 def resolve(info):
     pods = json.loads(kubectl(['get','pods','-A','-o','json']))['items']
     services = json.loads(kubectl(['get','services','-A','-o','json']))['items']
@@ -199,7 +224,10 @@ def resolve(info):
         ips = [a['local'] for i in addresses for a in i.get('addr_info',[]) if a.get('family')=='inet']
         if len(ips)!=1:
             raise RuntimeError(flow['ue']+' 隧道 IP 不明确')
-        if config['environment']=='cnf-lab':
+        if config['environment']=='cnf-agent-compose':
+            service_name = 'cnf-compose-' + flow['target'] + '-' + flow['ue']
+            listen = 15601 + int(flow['ue'] == 'ue2')
+        elif config['environment']=='cnf-lab':
             service_name = 'cnf-m1-backend' if flow['target']=='core' else 'cnf-m2-edge'
             listen = 15201 if flow['target']=='core' else 15202
         else:
@@ -229,6 +257,8 @@ def resolve(info):
                    any(c['type']=='Ready' and c['status']=='True' for c in p['status'].get('conditions',[]))]
         if len(proxies)!=1:
             raise RuntimeError('没有唯一 Ready 代理 Pod')
+        if config['environment'] == 'cnf-agent-compose' and active_compose_routes(proxies[0]).get(listen) != service_name:
+            raise RuntimeError('目标后端与代理当前生效路由不一致，请刷新后重新选择')
         node = next(n for n in nodes if n['metadata']['name']==proxies[0]['spec']['nodeName'])
         host = next(a['address'] for a in node['status']['addresses'] if a['type']=='InternalIP')
         output.append(dict(flow, pod=pod['metadata']['name'], podUid=pod['metadata']['uid'], ip=ips[0], host=host,
@@ -276,6 +306,8 @@ def worker(job_id):
             held = True
         except BlockingIOError:
             raise RuntimeError('实验锁被其他任务占用，本次未发流。')
+        if (Path.home() / '.work/cnf-native-qos/window.json').exists():
+            raise RuntimeError('QoS 快照恢复窗口进行中，本次未发流。')
         update(resolved=resolve(info))
         # Record all targets before launching a single client, for crash cleanup.
         if cancel_requested():

@@ -11,7 +11,7 @@ import time
 import uuid
 
 TERMINAL = {'completed', 'stopped', 'failed', 'interrupted'}
-ENVIRONMENTS = {'cnf-lab', 'cnf-multi-ue'}
+ENVIRONMENTS = {'cnf-lab', 'cnf-multi-ue', 'cnf-agent-compose'}
 
 
 def normalize(payload):
@@ -19,7 +19,7 @@ def normalize(payload):
         raise ValueError('请提供环境、持续时间和流量列表；不接受额外字段。')
     environment = payload['environment']
     if not isinstance(environment,str) or environment not in ENVIRONMENTS:
-        raise ValueError('请选择基础服务链或双用户实验。')
+        raise ValueError('请选择当前可用的业务环境。')
     duration = payload['durationSeconds']
     if type(duration) is not int or not 10 <= duration <= 300:
         raise ValueError('持续时间必须为 10–300 的整数秒。')
@@ -38,7 +38,8 @@ def normalize(payload):
             raise ValueError('每流目标发送速率必须为 0.1–4 Mbps。')
         speed = round(speed,3)
         total += speed
-        target = (flow['ue'] if environment=='cnf-multi-ue' else 'shared', flow['target'])
+        target = ((flow['ue'], 'listener') if environment == 'cnf-agent-compose' else
+                  (flow['ue'] if environment == 'cnf-multi-ue' else 'shared', flow['target']))
         if target in targets:
             raise ValueError('同一个测试后端只能承载一条流；基础服务链的后端由两个 UE 共享。')
         targets.add(target)
@@ -52,7 +53,10 @@ def check_routes(config, data):
     """Refuse a label-to-port mismatch in the current mounted proxy config."""
     targets = set()
     for flow in config['flows']:
-        if config['environment']=='cnf-lab':
+        if config['environment']=='cnf-agent-compose':
+            port = 15601 + int(flow['ue'] == 'ue2')
+            name = 'cnf-compose-' + flow['target'] + '-' + flow['ue']
+        elif config['environment']=='cnf-lab':
             port = 15201 if flow['target']=='core' else 15202
             name = 'cnf-m1-backend' if flow['target']=='core' else 'cnf-m2-edge'
         else:

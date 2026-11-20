@@ -5,6 +5,9 @@ import importlib.util
 from pathlib import Path
 import unittest
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from types import SimpleNamespace
+import json
 from services.cnf_agent.compose_contracts import ComposeGoal,ComposeExtraction,ComposeReply
 from services.cnf_agent.compose_tools import ComposeTools
 from services.cnf_agent.compose_workflow import ComposeWorkflow
@@ -29,6 +32,18 @@ def observation():
 
 
 class ComposeTests(unittest.TestCase):
+    def test_core_snapshot_does_not_query_retired_experiment_namespaces(self):
+        pod = {'metadata': {'name': 'ueransim-ue-current', 'uid': 'ue-current'},
+               'spec': {'nodeName': 'ran-test'},
+               'status': {'phase': 'Running', 'podIP': '10.42.2.1',
+                          'containerStatuses': [{'name': 'ue', 'containerID': 'container-current',
+                                                 'restartCount': 0, 'ready': True, 'state': {'running': {}}}]}}
+        with patch.object(f.core.m1, 'kube', return_value=SimpleNamespace(stdout=json.dumps({'items': [pod]}))) as query:
+            state = f.core.snapshot()
+        query.assert_called_once_with('-n', 'free5gc', 'get', 'pods', '-o', 'json')
+        self.assertEqual(set(state), {'free5gc'})
+        self.assertEqual(state['free5gc']['ueransim-ue-current']['uid'], 'ue-current')
+
     def test_route_and_cap_are_independent_and_not_experiment_ids(self):
         for dest in ('core','edge'):
             for cap in (2,5,8):
@@ -83,6 +98,11 @@ class ComposeTests(unittest.TestCase):
         config=next(d for d in docs if d['kind']=='ConfigMap')['data']
         self.assertIn('path_config_source',config['envoy.yaml'])
         self.assertNotIn('permanentKey',config['envoy.yaml'])
+        proxy=next(d for d in docs if d['kind']=='Deployment' and d['metadata']['name']==f.PROXY)
+        initial=proxy['spec']['template']['spec']['initContainers'][0]
+        self.assertEqual(initial['securityContext']['runAsUser'],65532)
+        self.assertIn('mktemp /runtime/initial-lds.XXXXXX',initial['command'][2])
+        self.assertIn('mv -f "$initial_routes" /runtime/lds.json',initial['command'][2])
 
     def test_queue_classifies_proxy_source_ports_and_updates_without_deleting_root(self):
         plan=p.plan(requests(),observation(),at=AT)

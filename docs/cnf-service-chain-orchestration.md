@@ -1,6 +1,6 @@
 # 面向业务需求的 CNF 服务链编排
 
-> 最后更新：2026-11-02（补齐 TCP 组合与持续流接口的验收边界；结果集中维护在 Agent 模块）
+> 最后更新：2026-11-17（完成实际资源移除、旧配置兼容及重启恢复验证；Agent 实验结果集中维护在 Agent 模块）
 > 当前恢复配置：`cnf-service-chain-v1/protected` 加 `cnf-multi-ue-v1` 双 UE 夹具、原 Session-AMBR、UPF QoS 开关为 0；A 与 B 的观测及能力边界见下文。
 > 适用路线/阶段：R2.S1—R2.S3 的历史能力与证据，以及 R2.S4—R2.S5 的任务设计和 Agent 接入契约。阶段状态统一见 [研究路线](03-research-roadmap.md#r2-当前阶段顺序)。
 
@@ -37,6 +37,49 @@
 | 显式端口分类、代理转发、可观测流量引导 | 限定范围能力与固定 Profile 的部署/恢复、重复测量已验收；D1 另有离线需求合同/规则基线，真实业务识别未验收 | 验证需求识别，再接确定性编排 |
 
 已有 5GC 基线不需要重做。此前以 SMF/UPF 实例选择为中心的设想保留为后续扩展决策维度，但不再单独构成当前主线。
+
+### 2026-11-16 现场核查与局部清理
+
+适用于路线调整前的既有 R2 试验床核查，依据 `tmp/第一版实施交接说明.md`。三台管理连接已恢复，节点均 Ready。初检发现双 UE 的旧会话实际不通，受控重建两个 UE 后，地址为 `10.60.0.22/.23`，各有一个活跃会话，AMBR 为双向 1000 Mbps。恢复过程中的其他 33 个 Pod 身份及累计重启数一致。连接诊断见 [PS-005 §5](../problem%20solve.md#5-2026-11-16现场核查的管理入口待恢复)，会话恢复见 [PS-010 §7](../problem%20solve.md#7-2026-11-16现场核查恢复双-ue-会话)，原始材料见 [现场核查目录](../results/20261116-onsite-inspection/)。
+
+已核对三套 Envoy 的运行时 `config_dump`，共 8 个 Listener。当前分类来自显式监听端口，TCP proxy 负责代理，upstream cluster 和后端放置负责引导。组合链的 LDS 当前为 UE1→edge、UE2→core，超时为 60 秒。该职责核对为后续流量识别与功能级编排提供起点。
+
+| 核查范围 | 既有入口与职责 | 本轮现场结论 |
+|---|---|---|
+| 基础链 `cnf-lab` | `cnf-profile.py`、M2/M3/M4；端口分类、TCP 代理、core/edge 引导，M3 可在后端 `eth0` 配置 TBF | `protected` 基线通过，2 条运行时路由、后端放置和无整形状态匹配 |
+| 双 UE `cnf-multi-ue` | `cnf-multi-ue.py`；按用户与目的地提供独立测试入口 | 双 UE 单会话有效，4 条运行时入口绑定正确，后端无整形 |
+| 下行竞争 `cnf-contention` | `cnf-contention.py`、`cnf-planner-live.py`；专用端点容器内 `eth0` 共享队列 | 无共享队列残留，class/filter 为空，实验锁可获取 |
+| 上行竞争 `cnf-contention-uplink` | `cnf-contention-uplink.py`；容器内 ingress 和 `cnfc2ifb0` | 专用 IFB/ingress 已撤销，收尾检查通过 |
+| Agent 组合 `cnf-agent-compose` | `cnf-compose-fixture.py`、`cnf-compose-runtime.py`、online/feedback 执行器；动态引导与代理网络命名空间内队列 | LDS 为 UE1→edge、UE2→core，60 秒超时，代理队列为空 |
+| Agent 与本地入口 | 现有 Python Agent/VM1 worker、观测台及可选 kubectl-ai 转发 | 实际只读查询和组合 worker inspect 通过，回归结束两 UE 无发流进程 |
+
+清理按实际归属逐项执行，每项保存前后状态并复验。历史 Profile 的 `snapshot` 是受控 CNF 状态记录，换 UPF 所需的虚拟机快照与恢复演练仍按交接安排由用户操作。
+
+**队列归属与工作入口。** 10 个业务后端、C1、C2 和组合代理共 13 个可执行 `tc` 的 Pod 位置，其 `eth0` 均为单个 `noqueue`，class/filter 为空；C2 的专用 IFB 与 ingress 已撤销，原生 UPF QoS 开关为 0。两套静态 Envoy 容器的有效能力为 0。三台节点 `ens33` 使用默认 `fq_codel`，网卡环为 RX512/TX512。后续编排动作复用 Python Agent→VM1 worker，实验事务使用既有共享锁；历史 M3、C1/C2 和组合执行器按各自夹具归属使用。运行时队列和已声明基线匹配。
+
+**实网预检修复。** gNB 累计 1 次历史重启使旧 `Backend.observe` 的零重启检查拒绝已恢复的业务。C1/C2 `identities` 新增默认开启的 `require_zero_restarts` 参数，实网观测显式关闭该项并将完整 Pod 状态纳入事务指纹。历史审计默认执行零重启条件，实网后续的容器标识或重启计数变化由指纹与身份比较拒绝。对应回归覆盖默认拒绝、历史计数准入、非 Ready 拒绝及计数增加拒绝。
+
+**前批核查与恢复验收。** 基础链 UE1→core/edge 的双向 4 次、双 UE 四个后端的双向 8 次、Agent 组合当前两条绑定的双向 4 次，共 16 次 TCP 回归全部通过。每次为 1 Mbps、3 秒顺序低负载，实收约 0.992–1.049 Mbps，16 个独立 Cookie、32 条正确代理连接，预期后端命中与其他后端未命中证据齐全。独立原始材料复核 16/16 通过。回归与后续核查的 35 个 Pod 身份及累计重启数一致，严格 5GC 收尾、13 处队列复查、C2 恢复状态、组合路由及发流进程检查通过。该批覆盖现场恢复、职责梳理和队列残留核查，当时尚未实际移除冗余资源。
+
+准备阶段的间歇丢包继续留在问题记录，长期稳定性待验证。首次采集尝试因静态 Envoy 镜像缺少 `tc` 停止，随后按实际执行位置核查；另一次准备检查因真实隧道丢包停止。各次输入和失败材料分别保存，前批低负载回归的证据见 [`inspection-03/summary.json`](../results/20261116-onsite-inspection/remote-evidence/onsite-20261116/inspection-03/summary.json)，独立复核见 [`raw-evidence-audit.json`](../results/20261116-onsite-inspection/raw-evidence-audit.json)，收尾核查见 [`final-audit.json`](../results/20261116-onsite-inspection/final-audit.json)。
+
+**实际冗余资源清理，11 月 16—17 日。** 对运行资源及 30 类命名空间资源执行依赖核对，明确实际删除对象如下。
+
+| 对象 | 处理与证据 |
+|---|---|
+| `mvp-lab/Pod/mvp-fault-demo`、`ConfigMap/mvp-fault-demo-config` | 已备份并按 UID/版本前置条件删除，无其他业务服务或配置消费者，Pod 从 35 减至 34 |
+| `mvp-reader` Role/RoleBinding、`mvp-lab-budget` ResourceQuota、`deny-all` NetworkPolicy、`mvp-lab` Namespace | 确认仅剩演示配套资源后已备份并删除，默认 ServiceAccount/根证书配置随命名空间回收；34 个运行 Pod 身份与重启计数一致 |
+| `cnf-lab/ConfigMap/cnf-m1-envoy` | 已确认无运行或控制器模板引用，保存恢复清单后按 UID/版本前置条件删除；移除时 34 个 Pod 身份和重启计数一致 |
+
+基础链、双 UE、C1/C2 和组合链是当前 Python Agent 的嵌套预检及事务依赖，职责与调用入口见上表。当前新生成的固定 Profile 已省去旧 M1 闲置配置，识别器兼容配置尚在的旧现场并校验其精确内容，四种旧快照的冻结 manifest 哈希仍可验证。11 月 17 日通过真实 `cnf-profile.py restore` 入口恢复 10 月 16 日保存的 `protected` 快照，结果为幂等通过、34 个 Pod 身份及重启计数一致，闲置配置仍处于移除状态。自动检查 497 项，496 通过、1 项条件跳过。
+
+删除演示 Pod 后的首批 16 次业务传输和路径校验通过，但该批严格收尾因隧道丢包失败，批次不计为整体通过。独立诊断中三节点直连各 50/50、两 UE 各 50/50 探针收到回复，但 VM2→VM1 最大 RTT 约 4.51 秒、UE1 约 7.24 秒，秒级延迟及其触发原因仍待排查。随后用户确认电脑夜间突然关机，重连后继续完成清理，连接记录见 [PS-005 §6](../problem%20solve.md#6-2026-11-17实际清理后三节点同时离线)。
+
+重连时组合代理的初始化报旧 LDS 文件写入权限错误，已通过临时文件和原子替换修复，并仅受控重建该代理，其他 33 个 Pod 身份与重启计数在恢复期间一致。对 root 所有的路由文件两次重放初始化命令通过，具体根因、权限与备份见 [PS-014](../problem%20solve.md#ps-014组合代理重启后初始化无法覆盖旧-lds-文件)。
+
+**最终清理验收。** 重启与代理恢复后，当前 3 节点、34 个 Pod 全部 Ready，UE1/UE2 会话为 `10.60.0.2/.1`。新的独立批次完成相同 16 次低负载 TCP 业务、32 条正确代理连接及严格收尾，实收约 0.991–1.049 Mbps，原始材料复核 16/16 通过。该批 34 个 Pod 身份、容器标识和重启计数一致；随后旧快照恢复、13 处队列/C2 恢复状态、原生 QoS 开关为 0、空闲锁和无残留发流进程复查通过。`mvp-lab` 及旧 M1 ConfigMap 的缺席已单独验证，实际冗余资源清理完成。既有间歇丢包、秒级延迟和长期稳定性继续按问题记录跟踪。
+
+实际删除命令与恢复清单集中保存在 [resource-cleanup](../results/20261116-onsite-inspection/resource-cleanup/)。最终业务证据见 [`final-cleanup-regression-20261117/summary.json`](../results/20261116-onsite-inspection/resource-cleanup/remote-evidence/onsite-20261116/final-cleanup-regression-20261117/summary.json)，独立复核见 [`final-raw-evidence-audit.json`](../results/20261116-onsite-inspection/resource-cleanup/final-raw-evidence-audit.json)，收尾核查见 [`final-cleanup-audit.json`](../results/20261116-onsite-inspection/resource-cleanup/final-cleanup-audit.json)。
 
 ## 调研材料、复核方法与纠错
 

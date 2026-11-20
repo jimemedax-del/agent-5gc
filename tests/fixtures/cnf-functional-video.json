@@ -1,0 +1,82 @@
+{
+  "version": "r3-functional-check-input-v1",
+  "messages": [
+    {
+      "id": "m1",
+      "text": "UE1 运行视频业务。"
+    }
+  ],
+  "observation": {
+    "ref": "r3-offline-fixture-three-nodes-v1",
+    "observed_at": "2026-11-19T14:00:00Z",
+    "expires_at": "2026-11-19T14:02:00Z",
+    "mode": "fixture",
+    "node_names": [
+      "lhm-virtual-machine",
+      "worker-upf",
+      "ran-test"
+    ],
+    "ready": true
+  },
+  "proposal": {
+    "version": "r3-functional-proposal-draft-v1",
+    "messages_ref": "ceceed4b7d8dbc5a48829dd671c378591e4419ee9a4a84c21459614533ffd8a3",
+    "catalog_ref": "01c6bd099e2890da51e05d66baf0ae0f613b91660d1eba2afecb45a7c825c0f2",
+    "observation_ref": "r3-offline-fixture-three-nodes-v1",
+    "requests": [
+      {
+        "service_id": "ue1-video",
+        "user_slot": "ue1",
+        "business": "video",
+        "destination": null,
+        "min_bandwidth_mbps": null,
+        "max_bandwidth_mbps": null,
+        "max_latency_ms": null,
+        "max_loss_percent": null,
+        "sources": {
+          "user_slot": {
+            "message_id": "m1",
+            "quote": "UE1 运行视频业务。"
+          },
+          "business": {
+            "message_id": "m1",
+            "quote": "UE1 运行视频业务。"
+          }
+        }
+      }
+    ],
+    "chains": [
+      {
+        "service_id": "ue1-video",
+        "functions": [
+          {
+            "function_id": "traffic-identification",
+            "node": "lhm-virtual-machine",
+            "activation": "planned",
+            "destination": null
+          },
+          {
+            "function_id": "business-steering",
+            "node": "lhm-virtual-machine",
+            "activation": "planned",
+            "destination": "edge"
+          },
+          {
+            "function_id": "edge-video-processing",
+            "node": "ran-test",
+            "activation": "planned",
+            "destination": null
+          },
+          {
+            "function_id": "native-qos-assurance",
+            "node": "lhm-virtual-machine",
+            "activation": "deferred",
+            "destination": null
+          }
+        ]
+      }
+    ],
+    "ambiguities": [],
+    "unsupported_goals": []
+  }
+}

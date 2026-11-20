@@ -1,0 +1,50 @@
+{
+  "version": "r3-function-catalog-draft-v1",
+  "route": "R3",
+  "status": "draft",
+  "basis": "tmp/第一版实施交接说明.md",
+  "functions": [
+    {
+      "id": "traffic-identification", "kind": "identify",
+      "allowed_nodes": ["lhm-virtual-machine", "ran-test"], "preferred_node": null,
+      "implementation": "unselected", "verified": false, "requires": [],
+      "inputs": ["ue_and_flow_binding", "captured_traffic_reference", "classifier_profile_reference"],
+      "outputs": ["flow_id", "business_class_or_unknown", "classification_evidence_reference"],
+      "configuration": ["capture_scope", "classifier_profile", "unknown_class_behavior"],
+      "acceptance": ["Classify video and bulk-transfer samples using traffic evidence", "Swapped ports retain labels", "Unknown or encrypted evidence is not assigned a made-up business class"],
+      "candidate_implementations": ["nDPI with a controlled traffic capture adapter", "HTTP content metadata and payload-signature classifier for a cleartext first prototype"]
+    },
+    {
+      "id": "business-steering", "kind": "steer",
+      "allowed_nodes": ["lhm-virtual-machine"], "preferred_node": "lhm-virtual-machine",
+      "implementation": "existing_envoy_adapter_extension_required", "verified": false, "requires": ["identify"],
+      "inputs": ["flow_id", "classification_evidence_reference", "selected_destination", "ready_endpoint_reference"],
+      "outputs": ["route_binding", "applied_route_reference", "upstream_counter_evidence"],
+      "configuration": ["classification_to_route_binding", "endpoint_binding", "restore_reference"],
+      "acceptance": ["Routing follows the flow classification and selected endpoint", "Runtime route and traffic evidence agree", "Failed updates restore the prior route"],
+      "candidate_implementations": ["Extend existing dynamic Envoy LDS and controlled worker transaction"]
+    },
+    {
+      "id": "edge-video-processing", "kind": "video_process",
+      "allowed_nodes": ["lhm-virtual-machine", "ran-test"], "preferred_node": "ran-test",
+      "implementation": "unselected", "verified": false, "requires": ["steer"],
+      "inputs": ["video_input_reference", "route_binding", "processing_profile_reference"],
+      "outputs": ["processed_video_reference", "input_output_metadata", "processing_evidence_reference"],
+      "configuration": ["processing_profile", "input_output_contract", "resource_profile"],
+      "acceptance": ["Output is decodable and shows the specified video transformation", "Record actual placement and processing exit status", "Large-transfer chains contain no video-processing instance"],
+      "candidate_implementations": ["FFmpeg worker with ffprobe input-output verification; exact transformation remains a proposal"]
+    },
+    {
+      "id": "native-qos-assurance", "kind": "assure",
+      "allowed_nodes": ["lhm-virtual-machine"], "preferred_node": "lhm-virtual-machine",
+      "implementation": "native_qos_control_adapter_pending_gate1", "verified": false, "requires": ["steer"],
+      "inputs": ["ue_session_binding", "user_sourced_targets", "native_capability_and_gate_evidence"],
+      "outputs": ["deferred_or_bound_policy_reference", "native_policy_mapping_evidence", "measurement_and_restore_evidence"],
+      "configuration": ["native_backend_reference", "policy_mapping", "measurement_contract", "restore_reference"],
+      "acceptance": ["Gate1 evidence precedes native-backend activation", "Gate2 and joint verification precede any end-to-end guarantee claim", "Control placement is not a new UPF or packet-processing hop"],
+      "candidate_implementations": ["Native QoS control adapter supplied by the parallel validation track; no tc substitution"]
+    }
+  ],
+  "unresolved": ["implementation_selection", "reuse_and_occupancy_rules", "capacity_admission_rules", "metric_thresholds", "native_qos_gate_criteria"],
+  "limitations": ["Logical function order is not the physical order of the existing UPF and N6 packet path", "Placement lists are a draft for this testbed, not approved resource admission rules", "Existing TCP-port classification is not real traffic identification", "No native guarantee is claimed before gate2 and joint verification"]
+}

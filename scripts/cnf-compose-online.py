@@ -89,7 +89,7 @@ def run(folder,requests,observation,plan,operation_id,grant,*,fault_partial=Fals
     summary={'outcome':'failed','restoration':'not_required','strict_final':False,'mutated':False,
              'plan_ref':plan['plan_ref'],'adjustments':0,'continuous':False}
     pod=observation['fixture']['proxy_pod'];current=None;updated=None;lease=time.monotonic()+210
-    with f.legacy.Backend() as guard:
+    with f.Backend() as guard:
         try:
             validate_initial(requests,grant);p.validate(plan,requests,observation,shared=True)
             r.fast_check(observation,execution/'initial')
@@ -166,9 +166,8 @@ def run(folder,requests,observation,plan,operation_id,grant,*,fault_partial=Fals
                     need(f.routes(pod)==observation['routes'],'Routes not restored')
                     summary['restoration']='restored'
                 r.fast_check(observation,execution/'final')
-                guard.topology=observation['protected_topology'];guard.pod=guard.topology['contention']['pod']
                 need(guard.observe(execution/'final-protected')==observation['protected'],'Protected baseline changed')
-                r.m1.baseline(execution,'strict-final');summary['strict_final']=True
+                f.core.strict_baseline(execution,'strict-final');summary['strict_final']=True
             except Exception as error:summary.update(outcome='failed',restoration='failed',restore_error=type(error).__name__+': '+str(error))
             atomic(folder/'online-state.json',{'status':'finished'})
             r.save(execution,'summary.json',summary)

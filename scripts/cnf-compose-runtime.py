@@ -99,7 +99,7 @@ def write_tc(pod,commands,folder):
 
 def inspect(folder):
     folder.mkdir(parents=True,exist_ok=False)
-    with f.legacy.Backend() as guard:
+    with f.Backend() as guard:
         protected=guard.full(folder/'protected')
         fixture=f.verify()
         queues=tc(fixture['proxy_pod']);check_tc(queues)
@@ -262,7 +262,7 @@ def run(folder,requests,observation,plan,operation_id, *, unshaped=False):
     save(folder,'inputs.json',{'requests':requests,'observation':observation,'plan':plan,'operation_id':operation_id,'unshaped_preflight':unshaped})
     summary={'outcome':'failed','restoration':'not_required','mutated':False,'strict_final':False,'plan_ref':plan['plan_ref'],'unshaped_preflight':unshaped}
     pod=observation['fixture']['proxy_pod'];expected=None
-    with f.legacy.Backend() as guard:
+    with f.Backend() as guard:
         try:
             fast_check(observation,folder/'initial')
             need(f.routes(pod)==observation['routes'] and tc_shape(tc(pod))==observation['queue_shape'],'Dedicated runtime drift')
@@ -304,10 +304,9 @@ def run(folder,requests,observation,plan,operation_id, *, unshaped=False):
                     need(f.routes(pod)==observation['routes'],'Route restoration failed')
                     summary['restoration']='restored'
                 fast_check(observation,folder/'final')
-                guard.topology=observation['protected_topology'];guard.pod=guard.topology['contention']['pod']
                 need(guard.observe(folder/'final-protected')==observation['protected'],'Protected configuration/queue changed')
                 # Full fixed-profile verifier checks the live business tunnel again.
-                m1.baseline(folder,'strict-final')
+                f.core.strict_baseline(folder,'strict-final')
                 summary['strict_final']=True
             except Exception as error:
                 summary.update(outcome='failed',restoration='failed',restore_error=type(error).__name__+': '+str(error))

@@ -21,14 +21,15 @@ def require(value, message):
         raise ValueError(message)
 
 
-def identities(state):
+def identities(state, *, require_zero_restarts=True):
     require({n: len(state[n]) for n in ['free5gc', 'cnf-lab', 'cnf-multi-ue', 'cnf-contention']} ==
             {'free5gc': 16, 'cnf-lab': 3, 'cnf-multi-ue': 5, 'cnf-contention': 1}, 'Unexpected Pod set')
     result = {}
     for ns, pods in state.items():
         for name, pod in pods.items():
             require(pod['phase'] == 'Running' and pod['containers'] and all(
-                c['ready'] and c['restartCount'] == 0 and 'running' in c['state'] for c in pod['containers']), 'Unhealthy/restarted Pod')
+                c['ready'] and (not require_zero_restarts or c['restartCount'] == 0) and
+                'running' in c['state'] for c in pod['containers']), 'Unhealthy/restarted Pod')
             result[ns, name] = (pod['uid'], tuple((c['name'], c['containerID'], c['imageID']) for c in pod['containers']))
     return result
 

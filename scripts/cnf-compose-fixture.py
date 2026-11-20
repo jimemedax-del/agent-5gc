@@ -23,6 +23,8 @@ def load(name, relative):
 
 policy = load('compose_policy', 'scripts/cnf-compose-policy.py')
 legacy = load('compose_legacy', 'scripts/cnf-planner-policy.py')
+core = load('compose_core', 'scripts/cnf-core-state.py')
+Backend = core.Backend
 a = legacy.live.c.a
 m1 = a.m1
 NS, PROXY = 'cnf-agent-compose', 'cnf-compose-envoy'
@@ -92,8 +94,17 @@ def render():
     envoy=pod['containers'][0]
     envoy['volumeMounts']=[{'name':'config','mountPath':'/etc/envoy','readOnly':True},{'name':'runtime','mountPath':'/runtime'},{'name':'scratch','mountPath':'/tmp'}]
     envoy['ports']=[{'name':slot,'containerPort':policy.spec()['ingress'][slot]['listenerPort'],'protocol':'TCP'} for slot in ('ue1','ue2')]
+    # Queue updates replace lds.json with a root-owned file. Initialization must
+    # replace that directory entry atomically when the Pod sandbox restarts.
+    initialize_routes = '\n'.join([
+        'initial_routes=$(mktemp /runtime/initial-lds.XXXXXX)',
+        'trap \'rm -f "$initial_routes"\' EXIT',
+        'cp /etc/envoy/initial-lds.json "$initial_routes"',
+        'chmod 644 "$initial_routes"',
+        'mv -f "$initial_routes" /runtime/lds.json',
+    ])
     pod['initContainers']=[{'name':'initial-routes','image':image,'imagePullPolicy':'Never',
-        'command':['sh','-ec','cp /etc/envoy/initial-lds.json /runtime/lds.json'],
+        'command':['sh','-ec',initialize_routes],
         'volumeMounts':[{'name':'config','mountPath':'/etc/envoy','readOnly':True},{'name':'runtime','mountPath':'/runtime'}],
         'securityContext':{'runAsUser':65532,'runAsNonRoot':True,'allowPrivilegeEscalation':False,'capabilities':{'drop':['ALL']}},
         'resources':{'requests':{'cpu':'10m','memory':'16Mi'},'limits':{'cpu':'100m','memory':'64Mi'}}}]
@@ -166,7 +177,7 @@ def verify():
 
 def deploy(folder):
     folder.mkdir(parents=True,exist_ok=False)
-    with legacy.Backend() as guard:
+    with Backend() as guard:
         before=guard.full(folder/'protected-before')
         need(not m1.kube('get','namespace',NS,'--ignore-not-found','-o','name').stdout.strip(),'Namespace exists; inspect instead of overwrite')
         used=json.loads(m1.kube('get','services','-A','-o','json').stdout)['items']

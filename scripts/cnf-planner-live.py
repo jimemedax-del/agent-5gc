@@ -230,6 +230,10 @@ class Backend:
             os.close(self.fd)
             raise p.Rejection('live_adapter_busy', 'Another E2 run owns the adapter lock') from None
         self.locked = True
+        if (Path.home() / '.work/cnf-native-qos/window.json').exists():
+            os.close(self.fd)
+            self.locked = False
+            raise p.Rejection('qos_window_active', 'QoS snapshot/restore window is active')
         return self
 
     def __exit__(self, *args):
@@ -272,7 +276,10 @@ class Backend:
         folder.mkdir()
         self.check_pod()
         pods = c2.snapshot()
-        c2.audit.identities(pods)
+        # Live observations bind the full Pod state, including cumulative restart
+        # counts. Subsequent comparisons detect changes from this transaction's
+        # starting state, while historical experiment audits require zero.
+        c2.audit.identities(pods, require_zero_restarts=False)
         uplink = c2.network()
         c2.audit.check_network(uplink, clean=True)
         tc = self.tc()

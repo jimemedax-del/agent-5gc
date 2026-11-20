@@ -4,10 +4,18 @@ const trafficTerminal = new Set(["completed", "stopped", "failed", "interrupted"
 const trafficStatus = {starting:"准备中",running:"运行中",stopping:"停止中",unknown:"清理待确认",completed:"已完成",stopped:"已停止",failed:"失败",interrupted:"中断已清理"};
 let trafficState = null, trafficPending = false, trafficPollBusy = false;
 let trafficChosen = null, trafficLastRender = "", trafficFormError = "";
-let trafficFlows = [{ue:"ue1",target:"core",direction:"ul",rateMbps:1}];
+let trafficFlows = [{ue:"ue1",target:"edge",direction:"ul",rateMbps:1}];
 const trafficName = (f) => `${f.ue.toUpperCase()} ${f.direction === "ul" ? "→" : "←"} ${f.target === "core" ? "Core" : "Edge"}`;
 const trafficDate = (v) => new Date(v).toLocaleString("zh-CN",{month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false});
-const trafficEnvironment = (v) => v === "cnf-lab" ? "基础服务链" : "双用户实验";
+const trafficEnvironment = (v) => v === "cnf-agent-compose" ? "Agent 组合链" : v === "cnf-lab" ? "历史基础链" : "历史双用户实验";
+let trafficRouteSignature = "";
+function trafficTargets(ue) {
+  if ($("#traffic-environment").value !== "cnf-agent-compose") return ["core", "edge"];
+  return ["core", "edge"].filter(target => data?.routes?.some(route =>
+    route.namespace === "cnf-agent-compose" && route.resolved &&
+    route.port === (ue === "ue1" ? 15601 : 15602) &&
+    route.target === `svc/cnf-agent-compose/cnf-compose-${target}-${ue}`));
+}
 function trafficActive() { return trafficState?.jobs.find(j => !trafficTerminal.has(j.status)); }
 function trafficMessage(message) {
   const node = $("#traffic-error");
@@ -15,7 +23,11 @@ function trafficMessage(message) {
   node.textContent = message || "";
 }
 function trafficForm() {
-  $("#traffic-flows").innerHTML = trafficFlows.map((f,i)=>`<div class="traffic-flow-row"><div class="traffic-flow-heading"><span class="traffic-flow-number">${String(i+1).padStart(2,"0")}</span><span>${esc(trafficName(f))}</span><button class="traffic-flow-remove" type="button" data-flow-remove="${i}" aria-label="删除第 ${i+1} 条流" ${trafficFlows.length===1?"disabled":""}>${icon("close")}</button></div><div class="traffic-flow-fields"><label for="flow-${i}-ue">终端<select id="flow-${i}-ue" data-flow="${i}" data-field="ue">${["ue1","ue2"].map(v=>`<option value="${v}" ${f.ue===v?"selected":""}>${v.toUpperCase()}</option>`).join("")}</select></label><label for="flow-${i}-target">目的后端<select id="flow-${i}-target" data-flow="${i}" data-field="target">${["core","edge"].map(v=>`<option value="${v}" ${f.target===v?"selected":""}>${v==="core"?"Core 中心":"Edge 边缘"}</option>`).join("")}</select></label><label for="flow-${i}-direction">传输方向<select id="flow-${i}-direction" data-flow="${i}" data-field="direction"><option value="ul" ${f.direction==="ul"?"selected":""}>上行 · UE 上传</option><option value="dl" ${f.direction==="dl"?"selected":""}>下行 · UE 下载</option></select></label><label for="flow-${i}-rate">目标速率 · Mbps<input id="flow-${i}-rate" data-flow="${i}" data-field="rateMbps" aria-describedby="traffic-validation" type="number" min="0.1" max="4" step="0.1" value="${f.rateMbps}" required/></label></div></div>`).join("");
+  for (const flow of trafficFlows) {
+    const targets = trafficTargets(flow.ue);
+    if (targets.length === 1) flow.target = targets[0];
+  }
+  $("#traffic-flows").innerHTML = trafficFlows.map((f,i)=>`<div class="traffic-flow-row"><div class="traffic-flow-heading"><span class="traffic-flow-number">${String(i+1).padStart(2,"0")}</span><span>${esc(trafficName(f))}</span><button class="traffic-flow-remove" type="button" data-flow-remove="${i}" aria-label="删除第 ${i+1} 条流" ${trafficFlows.length===1?"disabled":""}>${icon("close")}</button></div><div class="traffic-flow-fields"><label for="flow-${i}-ue">终端<select id="flow-${i}-ue" data-flow="${i}" data-field="ue">${["ue1","ue2"].map(v=>`<option value="${v}" ${f.ue===v?"selected":""}>${v.toUpperCase()}</option>`).join("")}</select></label><label for="flow-${i}-target">目的后端<select id="flow-${i}-target" data-flow="${i}" data-field="target">${trafficTargets(f.ue).map(v=>`<option value="${v}" ${f.target===v?"selected":""}>${v==="core"?"Core 中心":"Edge 边缘"}</option>`).join("")}</select></label><label for="flow-${i}-direction">传输方向<select id="flow-${i}-direction" data-flow="${i}" data-field="direction"><option value="ul" ${f.direction==="ul"?"selected":""}>上行 · UE 上传</option><option value="dl" ${f.direction==="dl"?"selected":""}>下行 · UE 下载</option></select></label><label for="flow-${i}-rate">目标速率 · Mbps<input id="flow-${i}-rate" data-flow="${i}" data-field="rateMbps" aria-describedby="traffic-validation" type="number" min="0.1" max="4" step="0.1" value="${f.rateMbps}" required/></label></div></div>`).join("");
   trafficValidate();
 }
 function trafficValidate() {
@@ -27,8 +39,9 @@ function trafficValidate() {
   for (const f of trafficFlows) {
     if (!finite(f.rateMbps) || f.rateMbps < .1 || f.rateMbps > 4) error = "每条流的目标速率须在 0.1–4 Mbps 内。";
     else total += f.rateMbps;
-    const key = `${environment==="cnf-lab"?"shared":f.ue}/${f.target}`;
-    if (targets.has(key)) error = environment === "cnf-lab" ? "基础服务链共享后端，Core 和 Edge 各只能配置一条流。" : "同一用户的同一后端只能配置一条流。";
+    const key = environment === "cnf-agent-compose" ? f.ue : `${environment==="cnf-lab"?"shared":f.ue}/${f.target}`;
+    if (targets.has(key)) error = "同一入口只能配置一条流。";
+    if (!trafficTargets(f.ue).includes(f.target)) error = "当前路由尚未确认，请等待采集完成。";
     targets.add(key);
   }
   if (total > 4.000001) error = "目标发送速率之和超过 4 Mbps，请降低速率或删除流量。";
@@ -36,12 +49,12 @@ function trafficValidate() {
   if (!Number.isInteger(seconds) || seconds<10 || seconds>300) $("#traffic-duration").setAttribute("aria-invalid","true");
   trafficFlows.forEach((f,i)=>{if (!finite(f.rateMbps)||f.rateMbps<.1||f.rateMbps>4||total>4.000001) $(`#flow-${i}-rate`)?.setAttribute("aria-invalid","true");});
   if (error && !$("#traffic-form [aria-invalid]")) $("#traffic-environment").setAttribute("aria-invalid","true");
-  const max = environment === "cnf-lab" ? 2 : 4;
+  const max = environment === "cnf-multi-ue" ? 4 : 2;
   $("#traffic-add").disabled = trafficFlows.length >= max || trafficPending;
   $("#traffic-total").innerHTML = `${fmt(total,1)} <small> / 4 Mbps</small>`;
   $("#traffic-budget-fill").style.width = `${Math.min(100,total/4*100)}%`;
   $("#traffic-budget-fill").classList.toggle("over",total>4.000001);
-  $("#traffic-environment-note").textContent = environment === "cnf-lab" ? "两个 UE 共享 Core / Edge，同一后端只支持一条流。" : "每个用户拥有独立 Core / Edge 测试实例。";
+  $("#traffic-environment-note").textContent = "按代理当前生效路由发流，每个 UE 同时使用一条流。";
   $("#traffic-validation").textContent = error || trafficFormError;
   const active = trafficActive();
   const available = trafficState?.available && sourceLive();
@@ -53,8 +66,8 @@ function trafficValidate() {
 function trafficPreset(name) {
   const flow=(ue,target,direction)=>({ue,target,direction,rateMbps:1});
   if (name === "four") {
-    $("#traffic-environment").value="cnf-multi-ue";
-    trafficFlows=[flow("ue1","core","ul"),flow("ue2","edge","dl"),flow("ue1","edge","dl"),flow("ue2","core","ul")];
+    $("#traffic-environment").value="cnf-agent-compose";
+    trafficFlows=[flow("ue1","edge","dl"),flow("ue2","core","dl")];
   } else if (name === "mixed") trafficFlows=[flow("ue1","core","ul"),flow("ue2","edge","dl")];
   else trafficFlows=[flow("ue1","core","ul")];
   trafficFormError="";
@@ -64,6 +77,11 @@ function trafficFlowLine(f) {
   return `<div class="traffic-task-flow"><span class="traffic-user-chip">${esc(f.ue.toUpperCase())}</span><span>${f.direction==="ul"?"→ 上传":"← 下载"}</span><span class="traffic-target-chip ${f.target}">${f.target==="core"?"Core":"Edge"}</span><small>${fmt(f.rateMbps,1)} Mbps</small></div>`;
 }
 function renderTraffic() {
+  const routeSignature = JSON.stringify((data?.routes || []).map(route => [route.namespace, route.port, route.target, route.resolved]));
+  if (routeSignature !== trafficRouteSignature) {
+    trafficRouteSignature = routeSignature;
+    trafficForm();
+  }
   trafficValidate();
   if (!trafficState) return;
   const active=trafficActive(), job=active || trafficState.jobs[0];
@@ -149,6 +167,7 @@ $("#traffic-flows").addEventListener('input',event=>{
   if (!e.matches('[data-flow]')) return;
   trafficFlows[Number(e.dataset.flow)][e.dataset.field]=e.dataset.field==='rateMbps'?Number(e.value):e.value;
   trafficFormError="";
+  if (e.dataset.field === "ue") { trafficForm(); return; }
   const heading=e.closest('.traffic-flow-row').querySelector('.traffic-flow-heading>span+span');
   heading.textContent=trafficName(trafficFlows[Number(e.dataset.flow)]);
   trafficValidate();
@@ -158,7 +177,7 @@ $("#traffic-duration").addEventListener('input',()=>{trafficFormError="";traffic
 $("#traffic-add").addEventListener('click',()=>{
   const env=$("#traffic-environment").value;
   for (const [ue,target] of [['ue1','core'],['ue2','edge'],['ue1','edge'],['ue2','core']]) {
-    if (!trafficFlows.some(f=>f.target===target&&(env==='cnf-lab'||f.ue===ue))) {
+    if (!trafficFlows.some(f => env === 'cnf-agent-compose' ? f.ue === ue : f.target === target && (env === 'cnf-lab' || f.ue === ue))) {
       trafficFlows.push({ue,target,direction:'ul',rateMbps:1});break;
     }
   }

@@ -87,6 +87,18 @@ class LivePlannerTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(live.p.Rejection):
                 live.validate_plan(self.plan, self.batch, self.state, drift)
 
+    def test_restart_count_change_from_live_baseline_is_refused(self):
+        observed = copy.deepcopy(self.observed)
+        observed['pods'] = {'free5gc': {'gnb': {'restartCount': 1}}}
+        state = live.live_state(observed)
+        batch = live.requests_for(state)
+        plan = live.plan_policy(state, batch)['plan']
+        self.assertEqual(live.validate_plan(plan, batch, state, observed)['status'], 'valid_live_preconditions')
+        changed = copy.deepcopy(observed)
+        changed['pods']['free5gc']['gnb']['restartCount'] = 2
+        with self.assertRaises(live.p.Rejection):
+            live.validate_plan(plan, batch, state, changed)
+
     def test_state_timestamp_extension_or_false_live_claim_refused(self):
         for field, value in [('liveStateObserved', False), ('bindingScope', 'global_5g_uuid'),
                              ('validUntil', (AT + timedelta(seconds=300)).isoformat()), ('command', 'anything')]:

@@ -44,7 +44,19 @@ def main(argv=None) -> int:
         if name == 'export':
             command.add_argument('--output', type=Path, required=True)
         if name == 'schema':
-            command.add_argument('--scope', choices=('replay', 'live','compose','online','feedback'), default='replay')
+            command.add_argument('--scope', choices=('replay', 'live','compose','online','feedback','functional',
+                'functional-catalog','functional-observation','functional-preview'), default='replay')
+    functional = commands.add_parser('functional', help='R3：真实模型生成四类功能方案草案与确定性校验；不部署')
+    functional.add_argument('--config', type=Path)
+    functional.add_argument('--session')
+    functional.add_argument('--message', required=True)
+    functional.add_argument('--observation-file', type=Path, help='显式离线夹具观测；不连接观测台或集群，不重写采样时间')
+    functional.add_argument('--preview-output', type=Path, help='独占创建实例预览 JSON；仅合法草案产生预览')
+    functional.add_argument('--max-output-tokens', type=int, help='本次功能方案的模型输出预算（256–8192），含推理 token')
+    check = commands.add_parser('functional-check', help='离线校验保存的功能方案并生成实例预览；无需模型或集群')
+    check.add_argument('--input', type=Path, required=True)
+    check.add_argument('--output', type=Path)
+    check.add_argument('--at', help='仅夹具回放可指定带时区的校验时间；不冒充现场新鲜度')
     chat = commands.add_parser('chat', help='DeepSeek 真实模型；仅只读查询，无配置执行')
     chat.add_argument('--config', type=Path)
     chat.add_argument('--session')
@@ -77,7 +89,14 @@ def main(argv=None) -> int:
         if args.command == 'schema':
             from .schemas import Session
             import json
-            if args.scope == 'live':
+            if args.scope.startswith('functional'):
+                from .functional_contracts import (FunctionalProposal, FunctionCatalog,
+                    FunctionalObservation, FunctionalDeploymentPreview)
+                contract = {'functional': FunctionalProposal, 'functional-catalog': FunctionCatalog,
+                    'functional-observation': FunctionalObservation,
+                    'functional-preview': FunctionalDeploymentPreview}[args.scope]
+                print(json.dumps(contract.model_json_schema(), ensure_ascii=False, indent=2))
+            elif args.scope == 'live':
                 from .live_contracts import LiveSession
                 print(json.dumps(LiveSession.model_json_schema(), ensure_ascii=False, indent=2))
             elif args.scope in ('compose','online','feedback'):
@@ -89,7 +108,9 @@ def main(argv=None) -> int:
             else:
                 print(json.dumps(Session.model_json_schema(), ensure_ascii=False, indent=2))
             return 0
-        default_db = {'chat': 'f2.sqlite', 'live': 'f3a.sqlite','compose':'f3b.sqlite','online':'f4.sqlite','feedback':'f5.sqlite'}.get(args.command, 'f1.sqlite')
+        if args.command == 'functional-check':
+            return check_functional(args)
+        default_db = {'chat': 'f2.sqlite', 'live': 'f3a.sqlite','compose':'f3b.sqlite','online':'f4.sqlite','feedback':'f5.sqlite','functional':'r3-functional.sqlite'}.get(args.command, 'f1.sqlite')
         db = args.db or Path('.work/cnf-agent') / default_db
         with Memory(db) as memory:
             if args.command in ('show', 'export'):
@@ -100,6 +121,31 @@ def main(argv=None) -> int:
                 return 0
             if args.command == 'chat':
                 return chat_readonly(args, memory)
+            if args.command == 'functional':
+                from .deepseek import DeepSeekProvider, DeepSeekSettings
+                from .functional import FunctionalWorkflow, FunctionalFixtureReader
+                default = Path('.work/cnf-agent/deepseek.local.json')
+                path = args.config or (default if default.exists() else None)
+                settings = DeepSeekSettings.load(path)
+                if args.max_output_tokens is not None:
+                    settings = DeepSeekSettings.model_validate({**settings.model_dump(),
+                        'max_output_tokens': args.max_output_tokens})
+                provider = DeepSeekProvider(settings)
+                try:
+                    reader = FunctionalFixtureReader(args.observation_file) if args.observation_file else None
+                    workflow = FunctionalWorkflow(memory, provider, reader)
+                    session = memory.load(args.session) if args.session else workflow.create()
+                    if session.mode != 'real_model_functional_preview':
+                        raise ValueError('Functional preview cannot continue a session from another workflow')
+                    session = workflow.advance(session.id, args.message)
+                    print(summary(session))
+                    if args.preview_output and session.deployment_preview is not None:
+                        args.preview_output.parent.mkdir(parents=True, exist_ok=True)
+                        with args.preview_output.open('x', encoding='utf-8') as stream:
+                            stream.write(session.deployment_preview.model_dump_json(indent=2) + '\n')
+                    return 0 if session.phase in (Phase.READ_ONLY_COMPLETE, Phase.WAITING) else 1
+                finally:
+                    provider.close()
             if args.command in ('live','compose','online','feedback'):
                 return live_experiment(args, memory)
             replay = ReplayFile.model_validate_json(args.replay.read_text(encoding='utf-8'))
@@ -122,6 +168,35 @@ def main(argv=None) -> int:
     except (ValueError, KeyError, OSError, ImportError, ConcurrentUpdate) as error:
         print(f'Agent 运行失败：{type(error).__name__}: {error}', file=sys.stderr)
         return 2
+
+
+def check_functional(args):
+    import json
+    from datetime import datetime, timezone
+    from .functional import CATALOG, preview_proposal
+    from .functional_contracts import FunctionalCheckInput, FunctionCatalog
+
+    value = FunctionalCheckInput.model_validate_json(args.input.read_text(encoding='utf-8-sig'))
+    now = datetime.fromisoformat(args.at) if args.at else datetime.now(timezone.utc)
+    if now.utcoffset() is None:
+        raise ValueError('Validation time requires a timezone')
+    if args.at and value.observation.mode != 'fixture':
+        raise ValueError('A replay clock is only allowed for an explicit fixture')
+    catalog = FunctionCatalog.model_validate_json(CATALOG.read_text(encoding='utf-8'))
+    result, preview = preview_proposal(value.proposal, value.messages, catalog, value.observation, now)
+    report = {'version': 'r3-functional-check-report-v1', 'mode': value.observation.mode,
+              'checked_at': now.isoformat(), 'replay_clock': bool(args.at),
+              'validation': result.model_dump(mode='json'),
+              'deployment_preview': preview.model_dump(mode='json') if preview is not None else None}
+    output = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + '\n'
+    if args.output:
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        with args.output.open('x', encoding='utf-8') as stream:
+            stream.write(output)
+        print('功能方案校验：' + result.status + '；可执行=False；报告：' + str(args.output))
+    else:
+        print(output, end='')
+    return 0 if result.status == 'valid_draft' else 1
 
 
 def chat_readonly(args, memory):

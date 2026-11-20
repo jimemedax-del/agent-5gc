@@ -43,6 +43,21 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(tool.validate_documents(docs, self.profile)['workloads'], 15)
         self.assertEqual(docs, tool.lock_documents(docs, self.profile))
 
+    def test_retired_microk8s_volume_is_excluded_without_touching_other_storage(self):
+        legacy = {'apiVersion': 'v1', 'kind': 'PersistentVolume',
+                  'metadata': {'name': 'free5gc-pv-mongo'},
+                  'spec': {'storageClassName': 'microk8s-hostpath', 'local': {'path': '/home/free5gc/mongo'}}}
+        active = {'apiVersion': 'v1', 'kind': 'PersistentVolume',
+                  'metadata': {'name': 'current-mongodb-volume'},
+                  'spec': {'storageClassName': 'local-path', 'local': {'path': '/current/data'}}}
+        result = tool.lock_documents([*self.docs, legacy, active], self.profile)
+        self.assertNotIn(legacy, result)
+        self.assertIn(active, result)
+        changed = copy.deepcopy(legacy)
+        changed['spec']['storageClassName'] = 'local-path'
+        with self.assertRaises(ValueError):
+            tool.lock_documents([*self.docs, changed], self.profile)
+
     def test_tag_at_digest_normalization(self):
         item = next(i for i in self.profile['images'] if i['role'] == 'user')
         self.assertEqual(tool.normalize_image(item['source']), tool.locked_image(item))

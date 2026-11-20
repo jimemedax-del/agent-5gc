@@ -59,7 +59,7 @@ def component(name):
     for key, text in [('ueransim-ue', 'UE1'), ('cnf-a-ue2', 'UE2'), ('ueransim-gnb', 'gNB'),
                       ('envoy', 'Envoy'), ('cnf-c2-endpoint', 'C2 上行入口'),
                       ('cnf-c-endpoint', 'C1 下行入口'), ('backend', 'Core'),
-                      ('cnf-a-core', 'Core'), ('edge', 'Edge'), ('mongodb', 'MongoDB'),
+                      ('cnf-a-core', 'Core'), ('cnf-compose-core', 'Core'), ('edge', 'Edge'), ('mongodb', 'MongoDB'),
                       ('coredns', 'CoreDNS'), ('metrics-server', 'Metrics'),
                       ('local-path', 'Storage'), ('webui', 'WebUI')]:
         if key in name:
@@ -215,7 +215,7 @@ def build(raw, previous=None):
             edges.append({'id': gateway['id'] + '>' + sid + ':' + str(r['port']),
                           'source': gateway['id'], 'target': sid, 'kind': 'proxy',
                           'label': str(r['port']) + ' → ' + str(target.get('port')), 'route': route,
-                          'evidence': '当前 Pod 挂载的 Envoy ConfigMap；速率为该 upstream cluster 的采样均值。'})
+                          'evidence': r.get('source', 'mounted ConfigMap') + '；速率为该 upstream cluster 的采样均值。'})
     workloads = [{'kind': w['kind'], 'name': w['metadata']['name'], 'namespace': w['metadata']['namespace'],
                   'desired': w['spec'].get('replicas', 1), 'ready': w['status'].get('readyReplicas') or 0}
                  for kind in ('Deployment', 'StatefulSet') for w in groups.get(kind, [])]

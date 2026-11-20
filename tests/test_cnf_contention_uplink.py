@@ -33,6 +33,27 @@ def network():
 
 
 class UplinkTests(unittest.TestCase):
+    def test_live_restart_baseline_preserves_historical_audit_and_health_checks(self):
+        counts = {'free5gc': 16, 'cnf-lab': 3, 'cnf-multi-ue': 5,
+                  'cnf-contention': 1, tool.NS: 1}
+        state = {namespace: {
+            'pod-' + str(index): {'uid': 'uid-' + str(index), 'phase': 'Running',
+                'containers': [{'name': 'container-' + str(number), 'containerID': 'id-' + str(number),
+                    'imageID': 'digest', 'ready': True, 'restartCount': 0, 'state': {'running': {}}}
+                    for number in range(3 if namespace == tool.NS else 1)]}
+            for index in range(count)} for namespace, count in counts.items()}
+        self.assertEqual(len(audit.identities(state)), 26)
+        for namespace in ('free5gc', tool.NS):
+            with self.subTest(namespace=namespace):
+                restarted = copy.deepcopy(state)
+                restarted[namespace]['pod-0']['containers'][0]['restartCount'] = 1
+                with self.assertRaises(ValueError):
+                    audit.identities(restarted)
+                self.assertEqual(len(audit.identities(restarted, require_zero_restarts=False)), 26)
+                restarted[namespace]['pod-0']['containers'][0]['ready'] = False
+                with self.assertRaises(ValueError):
+                    audit.identities(restarted, require_zero_restarts=False)
+
     def test_insufficient_rtt_is_preserved_without_claiming_quantiles(self):
         raw = '\n'.join(f'[{1006+i/5}] reply time=210 ms' for i in range(20)) + '\n150 packets transmitted, 20 received'
         value = audit.rtt(raw, {'start': {'timestamp': {'timesecs': 1000}}})

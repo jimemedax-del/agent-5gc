@@ -123,13 +123,14 @@ def check_network(value, clean=False):
     check_ingress(value)
 
 
-def identities(state):
+def identities(state, *, require_zero_restarts=True):
     old = {ns: pods for ns, pods in state.items() if ns != NS}
-    result = base.identities(old)
+    result = base.identities(old, require_zero_restarts=require_zero_restarts)
     require(len(state.get(NS, {})) == 1, 'Unexpected C2 Pod set')
     for name, pod in state[NS].items():
         require(pod['phase'] == 'Running' and len(pod['containers']) == 3 and all(c['ready'] and
-                c['restartCount'] == 0 and 'running' in c['state'] for c in pod['containers']), 'C2 unhealthy/restarted')
+                (not require_zero_restarts or c['restartCount'] == 0) and
+                'running' in c['state'] for c in pod['containers']), 'C2 unhealthy/restarted')
         result[NS, name] = (pod['uid'], tuple((c['name'], c['containerID'], c['imageID']) for c in pod['containers']))
     return result
 

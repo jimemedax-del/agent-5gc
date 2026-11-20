@@ -36,7 +36,7 @@ def profile():
     return spec
 
 
-def render(target):
+def render(target, *, include_legacy_config=False):
     spec = profile()
     if target not in spec['states']:
         raise ValueError('Unknown fixed state')
@@ -44,8 +44,9 @@ def render(target):
     inherited = m2.render()[2]
     backends = m3.render()[3] if target == 'qos' else m4.render(target in ['placed', 'protected'])[3]
     # Fixed CNF resources only; no Namespace/5GC mutations or whole-namespace deletion.
-    docs = copy.deepcopy([d for d in original if d['kind'] == 'ConfigMap' or
-                          d['kind'] == 'Service' and d['metadata']['name'] == 'cnf-m1-backend'])
+    docs = copy.deepcopy([d for d in original
+                          if (include_legacy_config and d['kind'] == 'ConfigMap') or
+                          (d['kind'] == 'Service' and d['metadata']['name'] == 'cnf-m1-backend')])
     docs += copy.deepcopy([d for d in inherited if d['kind'] in ['ConfigMap', 'Service'] or
                            d['kind'] == 'Deployment' and d['metadata']['name'] == 'cnf-m1-envoy'])
     docs += copy.deepcopy(backends)
@@ -65,7 +66,9 @@ def inventory():
 
 
 def match(target, objects):
-    expected = {(o['kind'], o['metadata']['name']): o for o in render(target)}
+    legacy_config_present = ('ConfigMap', 'cnf-m1-envoy') in objects
+    expected = {(o['kind'], o['metadata']['name']): o for o in
+                render(target, include_legacy_config=legacy_config_present)}
     if set(objects) != set(expected):
         raise RuntimeError('Resource set differs from fixed state ' + target)
     for key, wanted in expected.items():
@@ -159,8 +162,11 @@ def snapshot(target, state):
 
 
 def validate_snapshot(value):
-    if (value.get('profile') != profile()['configVersion'] or value.get('state') not in profile()['states'] or
-            value.get('manifestSha256') != digest(render(value['state']))):
+    if value.get('profile') != profile()['configVersion'] or value.get('state') not in profile()['states']:
+        raise ValueError('Snapshot is not a matching fixed profile/state; refuse arbitrary restoration')
+    known_manifests = {digest(render(value['state'])),
+                       digest(render(value['state'], include_legacy_config=True))}
+    if value.get('manifestSha256') not in known_manifests:
         raise ValueError('Snapshot is not a matching fixed profile/state; refuse arbitrary restoration')
     return value['state']
 

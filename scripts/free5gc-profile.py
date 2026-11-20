@@ -110,7 +110,16 @@ def image_index(profile):
 
 def lock_documents(documents, profile):
     index = image_index(profile)
-    result = copy.deepcopy(documents)
+    result = []
+    for obj in copy.deepcopy(documents):
+        # The upstream Chart declares an unused MicroK8s volume alongside the
+        # dynamic PVC used by this k3s profile. Keep it out of future renders.
+        if obj['kind'] == 'PersistentVolume' and obj['metadata']['name'] == 'free5gc-pv-mongo':
+            volume = obj.get('spec', {})
+            if volume.get('storageClassName') != 'microk8s-hostpath' or volume.get('local', {}).get('path') != '/home/free5gc/mongo':
+                raise ValueError('Unexpected definition for the legacy MongoDB volume')
+            continue
+        result.append(obj)
     for obj in result:
         if obj['kind'] not in CONTROLLERS:
             continue

@@ -83,7 +83,7 @@ def run(folder,requests,observation,plan,operation_id,authorization,*,test_fault
         'plan_ref':plan['plan_ref'],'adjustments':0,'continuous':False,'measurement_revision':'f5-receiver-v1'}
     pod=observation['fixture']['proxy_pod'];current=None;decision=None;changed=None;first_samples=None;telemetry=None
     lease=time.monotonic()+210
-    with f.legacy.Backend() as guard:
+    with f.Backend() as guard:
         try:
             p.validate(plan,requests,observation,shared=True)
             r.fast_check(observation,execution/'initial')
@@ -186,9 +186,8 @@ def run(folder,requests,observation,plan,operation_id,authorization,*,test_fault
                     clean=r.tc(pod);r.check_tc(clean);r.save(execution/'restore','tc-after.json',clean)
                     need(f.routes(pod)==observation['routes'],'Routes not restored');summary['restoration']='restored'
                 r.fast_check(observation,execution/'final')
-                guard.topology=observation['protected_topology'];guard.pod=guard.topology['contention']['pod']
                 need(guard.observe(execution/'final-protected')==observation['protected'],'Protected baseline changed')
-                r.m1.baseline(execution,'strict-final');summary['strict_final']=True
+                f.core.strict_baseline(execution,'strict-final');summary['strict_final']=True
             except Exception as error:summary.update(outcome='failed',restoration='failed',restore_error=type(error).__name__+': '+str(error))
             atomic(folder/'feedback-state.json',{'status':'finished'});r.save(execution,'summary.json',summary)
     return summary

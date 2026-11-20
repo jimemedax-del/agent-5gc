@@ -20,7 +20,8 @@
 - 三节点集群、节点角色与 NF 放置：优先更新 `docs/07-three-node-topology-and-acceptance.md`。
 - 受控数据面测试、UPF 压测结果和后续稳定性工作：优先更新 `docs/10-controlled-data-plane-baseline.md`，不因每次复测再建 11、12 等文档。
 - 已有安装记录和功能基线保留作历史依据；后续模块文档引用它们，不重复扩写同一事实。
-- Agent 的设计、开发和验收统一维护 `docs/agent-development.md`，应用代码放在 `services/cnf_agent/`；底层 CNF 实验与规划/执行接口仍归原 CNF 模块，不重复维护两套开发说明。
+- R2 的 Agent 设计、开发和验收记录维护在 `docs/agent-development.md`，既有 CNF 实验与规划/执行接口记录维护在原 CNF 模块。
+- 用户于 2026-11-17 明确指定 R3 新建独立方向文档。R3 的方向调整、跨模块实施方案、后续工作及新阶段实现/验证结论集中维护 `docs/online-nf-orchestration.md` 对应章节；既有 Agent/CNF 文档提供历史能力与证据入口。路线版本和阶段状态的主记录为 `docs/03-research-roadmap.md`，故障详情归入 `problem solve.md`，原始材料放在 `results/`，Agent 应用代码放在 `services/cnf_agent/`。
 
 ## 约束 002：路线版本、阶段顺序与模块文档分层维护
 

@@ -201,10 +201,7 @@
             <div class="toolbar-right">
               <label class="select-label" id="path-space-label"
                 >业务环境<select id="path-space">
-                  <option value="cnf-lab">基础服务链 · cnf-lab</option>
-                  <option value="cnf-multi-ue">
-                    双用户实验 · cnf-multi-ue
-                  </option>
+                  <option value="cnf-agent-compose">Agent 组合链 · cnf-agent-compose</option>
                 </select></label
               ><label class="hidden" id="topology-namespace-label"
                 ><span class="sr-only">拓扑命名空间</span
@@ -252,7 +249,7 @@
               <div>
                 <h2>代理监听与转发</h2>
                 <p>
-                  仅解析当前 Pod 挂载配置；排除闲置历史配置。尚未逐项核对进程已加载的配置。
+                  组合链按代理当前生效路由展示，业务目标与 Kubernetes 服务端点共同核对。
                 </p>
               </div>
             </div>
@@ -333,14 +330,14 @@
               <form id="traffic-form">
                 <fieldset id="traffic-config-fields">
                   <div class="traffic-basics">
-                    <label for="traffic-environment">业务环境<select id="traffic-environment" aria-describedby="traffic-environment-note traffic-validation"><option value="cnf-multi-ue">双用户实验 · 独立后端</option><option value="cnf-lab">基础服务链 · 共享后端</option></select><small id="traffic-environment-note">每个用户拥有独立 Core / Edge 测试实例。</small></label>
+                    <label for="traffic-environment">业务环境<select id="traffic-environment" aria-describedby="traffic-environment-note traffic-validation"><option value="cnf-agent-compose">Agent 组合链 · 当前生效路由</option></select><small id="traffic-environment-note">每个用户通过自己的入口访问当前生效后端。</small></label>
                     <label for="traffic-duration">持续时间 <span class="traffic-unit">秒</span><input id="traffic-duration" type="number" min="10" max="300" step="1" value="30" required aria-describedby="traffic-duration-note traffic-validation"/><small id="traffic-duration-note">10–300 秒；超过 45 秒自动分段重连。</small></label>
                   </div>
                   <div class="traffic-label-row"><span>快速预设</span><span>点击填入，可继续编辑</span></div>
                   <div class="traffic-presets" role="group" aria-label="流量预设">
-                    <button type="button" data-traffic-preset="single"><span class="preset-glyph">↗</span><strong>单流验证</strong><small>UE1 → Core</small></button>
+                    <button type="button" data-traffic-preset="single"><span class="preset-glyph">↗</span><strong>单流验证</strong><small>UE1 → 当前后端</small></button>
                     <button type="button" data-traffic-preset="mixed"><span class="preset-glyph">⇄</span><strong>双向混合</strong><small>两用户 · 两后端</small></button>
-                    <button type="button" data-traffic-preset="four"><span class="preset-glyph">⤨</span><strong>四流并发</strong><small>上下行同时运行</small></button>
+                    <button type="button" data-traffic-preset="four"><span class="preset-glyph">⤨</span><strong>双 UE 下载</strong><small>各自访问当前后端</small></button>
                   </div>
                   <div class="traffic-label-row"><span>并发流列表</span><button type="button" id="traffic-add" class="traffic-text-button">＋ 添加一条</button></div>
                   <div id="traffic-flows"></div>

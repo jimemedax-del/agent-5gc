@@ -1,6 +1,6 @@
 # Problem Solve：free5GC 实验问题与解决记录
 
-> 最后更新：2026-11-02
+> 最后更新：2026-11-19
 > 用途：持续记录项目中已实际遇到的问题、根因、完整解决流程、验证证据和复现方法。
 > 安全约定：不记录虚拟机密码、SSH 私钥、WebUI 令牌或真实生产密钥。文中的 K、OPc、SUPI 均为封闭实验环境的测试数据。
 
@@ -17,6 +17,8 @@
 | PS-008 | 2026-10-15 | M2 固定字节数短会话接收统计不完整 | [已规避，原模式归档] 定时 v4 完成两类各 20/20；原结束语义原因未证明，失败轮次不回填 |
 | PS-009 | 2026-10-22 | UE 隧道和注册状态仍存在，但实际业务不通 | [本次已恢复] gNB 报信号丢失与旧上下文冲突；受控恢复 gNB/两个 UE 后重新验收，网站保留失败记录 |
 | PS-010 §6 | 2026-11-02 | 收尾丢包被旧验收器误判、节点主机直连也丢包 | [当前已修复并回归] 精确解析统计；PCnet32 RX/TX 调为 512。历史误判重分类，维护前后起点分开，长期稳定性未验收 |
+| PS-014 | 2026-11-17 | 组合代理重启后初始化无法覆盖 root 所有的旧 LDS 文件 | [已修复并回归] 原子替换初始化文件，两次重放及独立业务回归通过 |
+| PS-010 §8 | 2026-11-19 | 清理前再次出现注册会话保留、隧道探针全部丢包 | [已恢复并回归] 受控重建两 UE 后业务恢复，后续事务与恢复审计通过，本次触发原因继续跟踪 |
 
 ---
 
@@ -919,6 +921,30 @@ Tailscale 在线状态不能证明实际连接稳定。客户端端点事件中�
 
 ---
 
+## 5. 2026-11-16：现场核查的管理入口待恢复
+
+按《第一版实施交接说明》开始核查与局部清理准备。初检三台既有 SSH 别名均在建立连接时超时，补充检查历史 VMware 地址 `192.168.244.128`、`.129`、`.130` 的 22 端口也均不可达，当时未取得远端节点、Pod、UPF、会话、Envoy 或队列的状态。
+
+初检时执行端未发现 Tailscale 服务、进程或 IPv4 接口，VMnet8 地址为 `192.168.58.1`。当时本机 VMware 报告运行 VM 数量为 0，登记文件仅列出一台 Ubuntu 18.04.2。上述结果只描述初检执行端，历史 Tailscale 间歇故障的根因不能直接用于本轮。
+
+本地观测台原先未监听，使用既有独立后台入口启动，PID 为 `58376`，`http://127.0.0.1:8765/healthz` 返回正常。初次启动后的 `/api/state` 返回远端连接错误；当时 16443 集群转发和独立 8888 后端均未监听。
+
+23:14 用户说明连接已修复，三台既有 SSH 别名复查均成功，VMware 地址仍为 `.128/.129/.130`。实时采集取得 3 个 Ready 节点和 35 个 Ready Pod，现有 Python Agent 的只读接口与 VM1 worker 均已实际接通。随后发现的会话故障独立归入 [PS-010 §7](#7-2026-11-16现场核查恢复双-ue-会话)。
+
+清理范围及入口归属见 [CNF 模块](docs/cnf-service-chain-orchestration.md#2026-11-16-现场核查与局部清理)。原始命令、连接结果、本机状态、观测台响应与输入哈希见 [现场核查证据](results/20261116-onsite-inspection/)。
+
+---
+
+## 6. 2026-11-17：实际清理后三节点同时离线
+
+11 月 16—17 日实际移除独立的 `mvp-lab` 临时演示 Pod、配置及其权限、配额、策略与命名空间。34 个其他运行 Pod 的 UID、容器标识和重启计数一致。随后准备部署旧 M1 闲置配置的兼容修复时，VM1 SSH 超时，三节点直接连接均失败，经 VM3 中转也在 SSH banner 阶段超时。
+
+执行端 Tailscale 服务为 Running，客户端状态 Running、Self Online 且 Health 为空，目标 `/32` 路由指向 Tailscale；三个 VM 的 Online 均为 false。观测台保留最后成功观测并报告连接超时。11 月 17 日用户确认昨晚电脑突然关机，重新连接后三台 SSH 均成功，三台 uptime 均约 4 分钟，与现场重启一致。
+
+恢复后重新部署并核验内容寻址代码包，再完成旧 `cnf-m1-envoy` ConfigMap 的备份与条件删除。现场恢复中发现并修复的组合代理初始化问题见 [PS-014](#ps-014组合代理重启后初始化无法覆盖旧-lds-文件)。最终 16 次业务、严格收尾和旧快照恢复入口验证通过。原始连接检查、删除命令和兼容修复材料见 [resource-cleanup](results/20261116-onsite-inspection/resource-cleanup/)。
+
+---
+
 # PS-006：受控 TCP 压测触发 UPF OOM，容器重启无法恢复
 
 ## 1. 现象与证据
@@ -1111,6 +1137,22 @@ F4 对照独立审计发现，人工结构化交换角色、固定规则正常�
 
 ---
 
+## 7. 2026-11-16：现场核查恢复双 UE 会话
+
+连接恢复后的首个严格预检失败。UE1/UE2 分别保留 `.21/.20` 会话，CLI 显示已注册和 `PS-ACTIVE`，实际各 3 次 TUN Ping 全丢。gNB 当前容器累计 1 次重启，日志记录 11 月 10 日的无线链路丢失、旧用户的 AMF 选择失败，以及本轮 `PDU session not found`。这些是当前上下文失配的直接证据，更深层触发原因尚待验证。
+
+保存日志与状态后，仅受控重建两个受影响 UE。恢复后 UE1 为 `10.60.0.22`、UE2 为 `.23`，各一个活跃会话，初次各 5/5 探针通过；其他 33 个 Pod 的 UID、容器标识和累计重启数一致。业务回归采用恢复后的新身份起点。随后修复了实网预检对 gNB 历史累计重启的误拒绝，代码与回归说明见 [CNF 模块](docs/cnf-service-chain-orchestration.md#2026-11-16-现场核查与局部清理)。
+
+准备回归时另一次严格预检因隧道丢包停止。补充的三轮双 UE 各 5 包探测共 30 发、29 收，UE1 最后一轮为 5 发/4 收；失败记录保留在 `onsite-regression-v2.stderr.txt` 和 `tunnel-recheck.json`，不据后续成功回归推导长期无丢包。原始诊断、恢复命令、身份比较及各次回归见 [现场核查证据](results/20261116-onsite-inspection/)。
+
+---
+
+## 8. 2026-11-19：清理前再次出现会话在但业务不通
+
+清理前 3 个节点、34 个 Pod 均就绪，两个 UE 仍显示 `RM-REGISTERED` 和 `PS-ACTIVE`，但各自绑定 `uesimtun0` 到 VM1 的探针均为 5/5 丢包。按既有会话恢复入口，在实验锁内仅受控重建两个 UE，随后地址为 `10.60.0.3/.4`，各自 5/5 收到回复，恢复期间其他 32 个 Pod 的身份、容器标识和重启计数一致。本次触发原因继续跟踪。
+
+恢复后再开展资源退役，组合链事务、配置恢复、严格业务复验和原始证据审计通过。故障探针见[清理前记录](results/20261119-r3-cleanup/tunnel-before.json)，受控恢复见[恢复证据](results/20261119-r3-cleanup/ue-recovery.json)，后续清理结论见[在线编排第一版](docs/online-nf-orchestration.md)。
+
 # PS-011：QoS 探针的 TCP 结束语义与 UE 自动补建会话竞态
 
 ## 1. 现象与影响
@@ -1257,3 +1299,28 @@ UE1 汇总为 29,424,000 字节，逐秒接收区间合计只有 18,142,800 字�
 本次在持有既有实验锁时，先受控重启 `ueransim-gnb` 并等待就绪，再重启 `ueransim-ue`、`cnf-a-ue2`，未更改核心网、代理、后端、队列或策略。UE 地址由 `10.60.0.14/.15` 变为 `.16/.17`，面板按当前 Pod UID 和接口重新解析；随后单流与四流分段业务成功。恢复动作和正式流量证据见 [面板验收目录](results/20261022-cluster-dashboard-traffic-panel/)。此恢复发生在正式稳定性观察起点之前，不能把前后 Pod 身份变化说成未重建。
 
 面板不会自动重启 NF。连接超时或接收结果缺失时保留失败，不以 Pod Ready、隧道存在或零吞吐代替成功；先核对真实业务、接入日志，再决定恢复范围。开发中另遇 Tailscale SSH 间歇超时，客户端保留未知/连接失败并禁止新发流；该网络问题没有被声称已经修复。
+
+---
+
+# PS-014：组合代理重启后初始化无法覆盖旧 LDS 文件
+
+2026-11-17 电脑关机恢复后，三个节点 Ready，组合代理的 `initial-routes` 持续报 `cp: cannot create regular file '/runtime/lds.json': Permission denied`，其余 33 个 Pod 已就绪。现有队列容器以 root 身份原子更新 LDS 并将权限设为 644，重启时 UID 65532 的初始化容器直接复制到该文件，无法覆盖 root 所有的旧文件。
+
+将 `cnf-compose-fixture.py` 的初始化改为在同一可写目录创建独有临时文件，复制初始 LDS、设为 644 后原子替换目标，退出 trap 清理临时文件。受控修改该 Deployment 的初始化命令并完成一次代理重建，保存修改前 Deployment 和 Pod 状态。旧 Pod 退出前的准备失败及恢复过程材料保留，其他 33 个 Pod 的 UID、容器标识和重启计数一致。
+
+实机通过普通队列写入入口构造 `0:65532:644` 的 LDS 文件，再以 Envoy 的非 root 身份两次执行同一初始化命令，均成功，目标所有者为 `65532:65532:644`，两条基线路由正确。独立 16 次上下行业务、32 条代理连接及严格收尾通过。固定 Profile 的旧快照恢复入口也通过，34 个 Pod 的正式稳定性比较采用本次重启及代理恢复后的起点。
+
+失败诊断见 [reboot-init-diagnostics.json](results/20261116-onsite-inspection/resource-cleanup/reboot-init-diagnostics.json)，修复、原权限复现、两次重放与删除闲置配置的命令见 [finish-cleanup-20261117](results/20261116-onsite-inspection/resource-cleanup/remote-evidence/onsite-20261116/finish-cleanup-20261117/)，最终业务回归见 [final-cleanup-regression-20261117](results/20261116-onsite-inspection/resource-cleanup/remote-evidence/onsite-20261116/final-cleanup-regression-20261117/)。
+
+
+---
+
+# PS-015：VM3 节点 Ready 但容器查询返回 502
+
+2026-11-19 用户确认三台 VM 快照完成后，开始恢复演练前复查时，节点和原 24 个 Pod 仍 Ready，VM3 的 `kubectl exec/logs` 却返回 `failed to find Session for client ran-test` 和 kubelet proxy 502。VM3 的 SSH、原局域网地址、10250 监听及 VM1 到该端口的 TCP 连接均正常；k3s 日志证明其反向管理会话缺席。该现象出现在快照操作后的复查中，尚未证明具体触发原因，不能归因为 UE 会话已经丢失。
+
+先保留状态和日志，通过既有集群管理身份创建一个固定 Digest、绑定 `ran-test` 的短时维护 Pod，仅在宿主机命名空间请求 `systemctl restart --no-block k3s-agent`，未修改 NF Deployment、UPF、订阅、队列或策略。维护任务容器最终为 Failed/255，保留原失败记录，不把它改写为成功；独立读取的管理服务新启动时间为 22:37:10，之后两个 UE 的注册、PDU 会话和隧道地址均可读。原有 24 Pod 的 UID、容器 ID 和重启数与操作前一致，已按创建 UID 核对后清理该终态临时 Pod。
+
+初版 QoS 采集器把容器查询失败压成 registered/active=false，可能误写成实际未注册/未激活。现改为 unavailable、对应状态为 null，并保留读取错误；预检明确拒绝查询不可用状态。本次管理通路恢复不构成业务性能或 QoS 验收，恢复快照后仍须复查通路、接入和真实业务。
+
+证据见 [管理连接诊断](results/20261119-r3-native-qos/k3s-tunnel-diagnostics.json)、[会话读取错误](results/20261119-r3-native-qos/post-snapshot-session-diagnostics.json)、[受控操作](results/20261119-r3-native-qos/vm3-agent-reconnect.json)、[原维护任务状态](results/20261119-r3-native-qos/vm3-reconnect-task-status.json)、[临时任务清理及原 Pod 比较](results/20261119-r3-native-qos/vm3-reconnect-final.json)及[演练前健康基线](results/20261119-r3-native-qos/drill-baseline.json)。

@@ -152,7 +152,8 @@ def proxy_config():
     mounted = {(p['metadata']['namespace'], v['configMap']['name'])
                for p in pods if 'envoy' in p['metadata']['name']
                for v in p.get('spec', {}).get('volumes', []) if 'configMap' in v}
-    for ns in ('cnf-lab', 'cnf-multi-ue'):
+    for ns in sorted({namespace for namespace, name in mounted
+                      if namespace in ('cnf-lab', 'cnf-multi-ue', 'cnf-agent-compose')}):
         try:
             cms = get(['-n', ns, 'get', 'configmaps', '-o', 'json'])['items']
             for cm in cms:
@@ -168,7 +169,29 @@ def proxy_config():
                             addr = lb.get('endpoint', {}).get('address', {}).get('socket_address', {})
                             targets.append({'host': addr.get('address'), 'port': addr.get('port_value')})
                     clusters[c['name']] = targets
-                for listener in static.get('listeners', []):
+                listeners = static.get('listeners', [])
+                if ns == 'cnf-agent-compose':
+                    proxy = next(p for p in pods if p['metadata']['namespace'] == ns
+                                 and cm['metadata']['name'] in [v.get('configMap', {}).get('name')
+                                                               for v in p['spec'].get('volumes', [])])
+                    raw = command(['-n', ns, 'exec', proxy['metadata']['name'], '-c', 'envoy', '--',
+                                   'timeout', '4', 'bash', '-c',
+                                   "exec 3<>/dev/tcp/127.0.0.1/9901; printf 'GET /config_dump HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n' >&3; cat <&3"], binary=True)
+                    class Socket:
+                        def makefile(self, *args):
+                            return io.BytesIO(raw)
+                    response = http.client.HTTPResponse(Socket())
+                    response.begin()
+                    if response.status != 200:
+                        raise RuntimeError('Envoy runtime configuration unavailable')
+                    dump = json.loads(response.read())
+                    active = [item for config in dump['configs']
+                              if config['@type'].endswith('ListenersConfigDump')
+                              for item in config.get('dynamic_listeners', [])]
+                    if len(active) != 2 or any('error_state' in item or 'active_state' not in item for item in active):
+                        raise RuntimeError('Envoy listeners are pending or rejected')
+                    listeners = [item['active_state']['listener'] for item in active]
+                for listener in listeners:
                     for chain in listener.get('filter_chains', []):
                         for f in chain.get('filters', []):
                             config = f.get('typed_config', {})
@@ -177,6 +200,7 @@ def proxy_config():
                                                'listener': listener['name'],
                                                'port': listener.get('address', {}).get('socket_address', {}).get('port_value'),
                                                'statPrefix': config.get('stat_prefix'), 'cluster': config.get('cluster'),
+                                               'source': 'Envoy runtime' if ns == 'cnf-agent-compose' else 'mounted ConfigMap',
                                                'targets': clusters.get(config.get('cluster'), [])})
         except (RuntimeError, subprocess.TimeoutExpired, OSError, ValueError) as exc:
             return {'routes': output, 'error': str(exc)[:300]}

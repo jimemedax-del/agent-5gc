@@ -1,0 +1,76 @@
+{
+  "version": "r3-functional-check-input-v1",
+  "messages": [
+    {
+      "id": "m1",
+      "text": "UE2 运行大文件传输。"
+    }
+  ],
+  "observation": {
+    "ref": "r3-offline-fixture-three-nodes-v1",
+    "observed_at": "2026-11-19T14:00:00Z",
+    "expires_at": "2026-11-19T14:02:00Z",
+    "mode": "fixture",
+    "node_names": [
+      "lhm-virtual-machine",
+      "worker-upf",
+      "ran-test"
+    ],
+    "ready": true
+  },
+  "proposal": {
+    "version": "r3-functional-proposal-draft-v1",
+    "messages_ref": "589b1af6986f3948c111b6a3c692266479e3d4a8a0dc2fa001d54de83d5ed38f",
+    "catalog_ref": "01c6bd099e2890da51e05d66baf0ae0f613b91660d1eba2afecb45a7c825c0f2",
+    "observation_ref": "r3-offline-fixture-three-nodes-v1",
+    "requests": [
+      {
+        "service_id": "ue2-large-transfer",
+        "user_slot": "ue2",
+        "business": "large_transfer",
+        "destination": null,
+        "min_bandwidth_mbps": null,
+        "max_bandwidth_mbps": null,
+        "max_latency_ms": null,
+        "max_loss_percent": null,
+        "sources": {
+          "user_slot": {
+            "message_id": "m1",
+            "quote": "UE2 运行大文件传输。"
+          },
+          "business": {
+            "message_id": "m1",
+            "quote": "UE2 运行大文件传输。"
+          }
+        }
+      }
+    ],
+    "chains": [
+      {
+        "service_id": "ue2-large-transfer",
+        "functions": [
+          {
+            "function_id": "traffic-identification",
+            "node": "lhm-virtual-machine",
+            "activation": "planned",
+            "destination": null
+          },
+          {
+            "function_id": "business-steering",
+            "node": "lhm-virtual-machine",
+            "activation": "planned",
+            "destination": "core"
+          },
+          {
+            "function_id": "native-qos-assurance",
+            "node": "lhm-virtual-machine",
+            "activation": "deferred",
+            "destination": null
+          }
+        ]
+      }
+    ],
+    "ambiguities": [],
+    "unsupported_goals": []
+  }
+}

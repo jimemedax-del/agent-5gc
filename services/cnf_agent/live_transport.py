@@ -46,8 +46,6 @@ def bundle(root=ROOT):
     compose_worker = root / 'services/cnf_agent/compose_worker.py'
     if compose_worker.is_file():
         files.append(compose_worker)
-    files += [root / 'results' / name / 'metadata.json' for name in
-              ('20261020-cnf-contention', '20261020-cnf-contention-uplink')]
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(files):

@@ -60,6 +60,9 @@ class Memory:
         if json.loads(row['payload']).get('mode') == 'real_model_feedback':
             from .feedback_contracts import FeedbackSession
             return FeedbackSession.model_validate_json(row['payload'])
+        if json.loads(row['payload']).get('mode') == 'real_model_functional_preview':
+            from .functional_contracts import FunctionalSession
+            return FunctionalSession.model_validate_json(row['payload'])
         return Session.model_validate_json(row['payload'])
 
     def save(self, session: Session, kind: str, payload: dict | None = None,

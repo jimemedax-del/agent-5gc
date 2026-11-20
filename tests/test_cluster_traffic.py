@@ -33,6 +33,23 @@ def remote_module():
 
 
 class ConfigTests(unittest.TestCase):
+    def test_composition_uses_one_live_listener_per_user(self):
+        request = {'environment': 'cnf-agent-compose', 'durationSeconds': 10,
+                   'flows': [{'ue': 'ue1', 'target': 'edge', 'direction': 'dl', 'rateMbps': 1}]}
+        service = 'svc/cnf-agent-compose/cnf-compose-edge-ue1'
+        observed = {'routes': [{'namespace': 'cnf-agent-compose', 'port': 15601,
+                                'target': service, 'resolved': True, 'targets': [{'port': 5201}]}],
+                    'services': [{'id': service, 'endpoints': [{'ready': True, 'addresses': ['10.42.2.1']}]}]}
+        self.assertEqual(normalize(request), request)
+        check_routes(request, observed)
+        changed = copy.deepcopy(request)
+        changed['flows'][0]['target'] = 'core'
+        with self.assertRaises(ValueError):
+            check_routes(changed, observed)
+        changed['flows'].append(request['flows'][0])
+        with self.assertRaises(ValueError):
+            normalize(changed)
+
     def test_route_drift_is_rejected_before_any_flow(self):
         data={'routes':[{'namespace':'cnf-multi-ue','port':15301,'target':'svc/cnf-multi-ue/cnf-a-core-ue1',
                         'resolved':True,'targets':[{'port':5201}]}],

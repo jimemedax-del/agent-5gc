@@ -108,7 +108,7 @@ let state = null,
   resourceMode = "pods",
   namespace = "",
   search = "",
-  pathSpace = "cnf-lab",
+  pathSpace = "cnf-agent-compose",
   topologyNamespace = "",
   zoomLevel = 1;
 let lastObservation = null,
@@ -226,7 +226,7 @@ function renderStats() {
       "条",
       "network",
       "purple",
-      "来自当前挂载的 Envoy 配置",
+      "来自当前代理配置与服务端点",
       true,
     ],
     [
@@ -372,7 +372,7 @@ function observedPaths(d, route, prefix) {
       : "";
   return forward + reverse;
 }
-function businessMap(prefix, space = "cnf-lab", compact = false) {
+function businessMap(prefix, space = "cnf-agent-compose", compact = false) {
   const ues = data.pods
     .filter((p) => ["UE1", "UE2"].includes(p.component))
     .sort((a, b) => a.component.localeCompare(b.component));
@@ -629,7 +629,7 @@ function applyZoom() {
 }
 
 function renderTopology() {
-  $("#overview-topology").innerHTML = businessMap("overview", "cnf-lab", true);
+  $("#overview-topology").innerHTML = businessMap("overview", "cnf-agent-compose", true);
   $("#full-topology").innerHTML =
     topologyMode === "business"
       ? businessMap("full", pathSpace)
@@ -664,7 +664,7 @@ function renderTopology() {
     ],
     pods: [
       "实际节点放置与代理关系",
-      "曲线由当前 Envoy 挂载配置和 Service EndpointSlice 共同解析。点击 Pod 查看它绑定的全部服务。",
+      "组合链由 Envoy 生效路由与 Service EndpointSlice 共同解析。点击 Pod 查看它绑定的全部服务。",
     ],
     services: [
       "Service → Pod 的端点绑定",
@@ -1087,7 +1087,7 @@ function drawDetail(id, isUpdate = false) {
       return;
     }
     const svc = serviceBy(r.target);
-    html = `<div class="drawer-title"><span class="node-symbol">${icon("route")}</span><div><h2>监听 :${esc(r.port)}</h2><p>${esc(r.namespace)} / ${esc(r.listener)}</p></div></div><p class="drawer-description">当前代理 Pod 挂载配置与 Kubernetes 端点共同形成这条转发关系。速率来自 Envoy upstream cluster 计数器差分。</p><h3>配置证据</h3>${dl(
+    html = `<div class="drawer-title"><span class="node-symbol">${icon("route")}</span><div><h2>监听 :${esc(r.port)}</h2><p>${esc(r.namespace)} / ${esc(r.listener)}</p></div></div><p class="drawer-description">代理配置与 Kubernetes 端点共同形成这条转发关系。组合链读取当前生效路由，速率来自 Envoy upstream cluster 计数器差分。</p><h3>配置证据</h3>${dl(
       [
         ["ConfigMap", r.configMap],
         ["cluster", r.cluster],
