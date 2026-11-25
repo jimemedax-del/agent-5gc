@@ -1,5 +1,4 @@
 """Fixed VM1 job operations and durable worker; stdlib only, sent over SSH."""
-import concurrent.futures
 import datetime as dt
 import fcntl
 import http.client

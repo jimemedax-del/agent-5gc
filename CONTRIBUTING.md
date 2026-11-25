@@ -77,7 +77,7 @@ git branch -d <type>/<short-topic>
 
 - 开始任务前先认领Issue；多人不要同时修改同一文件的同一段、同一Chart Values或同一实验记录。
 - VM、集群和实验数据属于共享状态：一次实验指定唯一执行人；执行前记录配置版本，结束后记录结果目录和结论。不要将临时运行状态当作可合并源码。
-- PR审阅检查范围是否越界、是否保留可复现证据、是否泄露凭据，以及是否符合当前路线`R2`。
+- PR审阅检查范围是否越界、是否保留可复现证据、是否泄露凭据，以及是否符合当前路线`R3`。
 
 ### GitHub仓库设置（由仓库管理员操作）
 
@@ -112,4 +112,4 @@ git -C free5gc-helm checkout --detach 0d0b4b392bbb1b099acb9a1b37c39e0647ff6d4c
 git -C free5gc-helm apply /path/to/infra/patches/free5gc-helm-v4.2.2-single-upf.patch
 ```
 
-实验失败也应记录，但必须区分观察、推测、根因和最终验证。影响架构的决策写入对应文档，具体故障写入`problem solve.md`。
+实验失败也应记录，但必须区分观察、推测、根因和最终验证。影响架构的决策写入对应文档，具体故障写入`docs/问题排查.md`。

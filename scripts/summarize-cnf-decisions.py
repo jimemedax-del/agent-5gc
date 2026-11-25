@@ -24,7 +24,8 @@ def main():
         folder=root/('frozen-'+version);manifest=read(folder/'manifest.json')
         need(sha(folder/'inputs.json')==manifest['input_sha256'] and sha(folder/'oracle.json')==manifest['oracle_sha256'],'Changed frozen tasks')
         need(all(sha(folder/'source'/p)==h for p,h in manifest['source_sha256'].items()),'Changed frozen source snapshot')
-        inputs=read(folder/'inputs.json');oracle=read(folder/'oracle.json')['cases']
+        read(folder/'inputs.json')
+        oracle=read(folder/'oracle.json')['cases']
         methods={}
         for method in manifest['methods']:
             batch=root/(version+'-'+method);path=batch/('summary-final.json' if version=='v1' and method=='history_rules' else 'summary.json')

@@ -1,8 +1,10 @@
-# 面向业务需求的 CNF 服务链编排
+# CNF 实验与验收（R2 历史）
+
+> 历史材料：正文中的“当前”“下一步”和命令均指当时实验。原验证结果与失败证据保留；当前开发依据见[实施方案](../实施方案.md)，阶段状态见[研究路线](../03-research-roadmap.md)。
 
 > 最后更新：2026-11-17（完成实际资源移除、旧配置兼容及重启恢复验证；Agent 实验结果集中维护在 Agent 模块）
-> 当前恢复配置：`cnf-service-chain-v1/protected` 加 `cnf-multi-ue-v1` 双 UE 夹具、原 Session-AMBR、UPF QoS 开关为 0；A 与 B 的观测及能力边界见下文。
-> 适用路线/阶段：R2.S1—R2.S3 的历史能力与证据，以及 R2.S4—R2.S5 的任务设计和 Agent 接入契约。阶段状态统一见 [研究路线](03-research-roadmap.md#r2-当前阶段顺序)。
+> 当时恢复配置（历史）：`cnf-service-chain-v1/protected` 加 `cnf-multi-ue-v1` 双 UE 夹具、原 Session-AMBR、UPF QoS 开关为 0；A 与 B 的观测及能力边界见下文。
+> 适用路线/阶段：R2.S1—R2.S3 的历史能力与证据，以及 R2.S4—R2.S5 的任务设计和 Agent 接入契约。阶段状态统一见 [研究路线](../03-research-roadmap.md#r2-当前阶段顺序)。
 
 ## 目标与边界
 
@@ -40,7 +42,7 @@
 
 ### 2026-11-16 现场核查与局部清理
 
-适用于路线调整前的既有 R2 试验床核查，依据 `tmp/第一版实施交接说明.md`。三台管理连接已恢复，节点均 Ready。初检发现双 UE 的旧会话实际不通，受控重建两个 UE 后，地址为 `10.60.0.22/.23`，各有一个活跃会话，AMBR 为双向 1000 Mbps。恢复过程中的其他 33 个 Pod 身份及累计重启数一致。连接诊断见 [PS-005 §5](../problem%20solve.md#5-2026-11-16现场核查的管理入口待恢复)，会话恢复见 [PS-010 §7](../problem%20solve.md#7-2026-11-16现场核查恢复双-ue-会话)，原始材料见 [现场核查目录](../results/20261116-onsite-inspection/)。
+适用于路线调整前的既有 R2 试验床核查，依据 `tmp/第一版实施交接说明.md`。三台管理连接已恢复，节点均 Ready。初检发现双 UE 的旧会话实际不通，受控重建两个 UE 后，地址为 `10.60.0.22/.23`，各有一个活跃会话，AMBR 为双向 1000 Mbps。恢复过程中的其他 33 个 Pod 身份及累计重启数一致。连接诊断见 [PS-005 §5](../问题排查.md#5-2026-11-16现场核查的管理入口待恢复)，会话恢复见 [PS-010 §7](../问题排查.md#7-2026-11-16现场核查恢复双-ue-会话)，原始材料见 [现场核查目录](../../results/20261116-onsite-inspection)。
 
 已核对三套 Envoy 的运行时 `config_dump`，共 8 个 Listener。当前分类来自显式监听端口，TCP proxy 负责代理，upstream cluster 和后端放置负责引导。组合链的 LDS 当前为 UE1→edge、UE2→core，超时为 60 秒。该职责核对为后续流量识别与功能级编排提供起点。
 
@@ -61,7 +63,7 @@
 
 **前批核查与恢复验收。** 基础链 UE1→core/edge 的双向 4 次、双 UE 四个后端的双向 8 次、Agent 组合当前两条绑定的双向 4 次，共 16 次 TCP 回归全部通过。每次为 1 Mbps、3 秒顺序低负载，实收约 0.992–1.049 Mbps，16 个独立 Cookie、32 条正确代理连接，预期后端命中与其他后端未命中证据齐全。独立原始材料复核 16/16 通过。回归与后续核查的 35 个 Pod 身份及累计重启数一致，严格 5GC 收尾、13 处队列复查、C2 恢复状态、组合路由及发流进程检查通过。该批覆盖现场恢复、职责梳理和队列残留核查，当时尚未实际移除冗余资源。
 
-准备阶段的间歇丢包继续留在问题记录，长期稳定性待验证。首次采集尝试因静态 Envoy 镜像缺少 `tc` 停止，随后按实际执行位置核查；另一次准备检查因真实隧道丢包停止。各次输入和失败材料分别保存，前批低负载回归的证据见 [`inspection-03/summary.json`](../results/20261116-onsite-inspection/remote-evidence/onsite-20261116/inspection-03/summary.json)，独立复核见 [`raw-evidence-audit.json`](../results/20261116-onsite-inspection/raw-evidence-audit.json)，收尾核查见 [`final-audit.json`](../results/20261116-onsite-inspection/final-audit.json)。
+准备阶段的间歇丢包继续留在问题记录，长期稳定性待验证。首次采集尝试因静态 Envoy 镜像缺少 `tc` 停止，随后按实际执行位置核查；另一次准备检查因真实隧道丢包停止。各次输入和失败材料分别保存，前批低负载回归的证据见 [`inspection-03/summary.json`](../../results/20261116-onsite-inspection/remote-evidence/onsite-20261116/inspection-03/summary.json)，独立复核见 [`raw-evidence-audit.json`](../../results/20261116-onsite-inspection/raw-evidence-audit.json)，收尾核查见 [`final-audit.json`](../../results/20261116-onsite-inspection/final-audit.json)。
 
 **实际冗余资源清理，11 月 16—17 日。** 对运行资源及 30 类命名空间资源执行依赖核对，明确实际删除对象如下。
 
@@ -73,13 +75,13 @@
 
 基础链、双 UE、C1/C2 和组合链是当前 Python Agent 的嵌套预检及事务依赖，职责与调用入口见上表。当前新生成的固定 Profile 已省去旧 M1 闲置配置，识别器兼容配置尚在的旧现场并校验其精确内容，四种旧快照的冻结 manifest 哈希仍可验证。11 月 17 日通过真实 `cnf-profile.py restore` 入口恢复 10 月 16 日保存的 `protected` 快照，结果为幂等通过、34 个 Pod 身份及重启计数一致，闲置配置仍处于移除状态。自动检查 497 项，496 通过、1 项条件跳过。
 
-删除演示 Pod 后的首批 16 次业务传输和路径校验通过，但该批严格收尾因隧道丢包失败，批次不计为整体通过。独立诊断中三节点直连各 50/50、两 UE 各 50/50 探针收到回复，但 VM2→VM1 最大 RTT 约 4.51 秒、UE1 约 7.24 秒，秒级延迟及其触发原因仍待排查。随后用户确认电脑夜间突然关机，重连后继续完成清理，连接记录见 [PS-005 §6](../problem%20solve.md#6-2026-11-17实际清理后三节点同时离线)。
+删除演示 Pod 后的首批 16 次业务传输和路径校验通过，但该批严格收尾因隧道丢包失败，批次不计为整体通过。独立诊断中三节点直连各 50/50、两 UE 各 50/50 探针收到回复，但 VM2→VM1 最大 RTT 约 4.51 秒、UE1 约 7.24 秒，秒级延迟及其触发原因仍待排查。随后用户确认电脑夜间突然关机，重连后继续完成清理，连接记录见 [PS-005 §6](../问题排查.md#6-2026-11-17实际清理后三节点同时离线)。
 
-重连时组合代理的初始化报旧 LDS 文件写入权限错误，已通过临时文件和原子替换修复，并仅受控重建该代理，其他 33 个 Pod 身份与重启计数在恢复期间一致。对 root 所有的路由文件两次重放初始化命令通过，具体根因、权限与备份见 [PS-014](../problem%20solve.md#ps-014组合代理重启后初始化无法覆盖旧-lds-文件)。
+重连时组合代理的初始化报旧 LDS 文件写入权限错误，已通过临时文件和原子替换修复，并仅受控重建该代理，其他 33 个 Pod 身份与重启计数在恢复期间一致。对 root 所有的路由文件两次重放初始化命令通过，具体根因、权限与备份见 [PS-014](../问题排查.md#ps-014组合代理重启后初始化无法覆盖旧-lds-文件)。
 
 **最终清理验收。** 重启与代理恢复后，当前 3 节点、34 个 Pod 全部 Ready，UE1/UE2 会话为 `10.60.0.2/.1`。新的独立批次完成相同 16 次低负载 TCP 业务、32 条正确代理连接及严格收尾，实收约 0.991–1.049 Mbps，原始材料复核 16/16 通过。该批 34 个 Pod 身份、容器标识和重启计数一致；随后旧快照恢复、13 处队列/C2 恢复状态、原生 QoS 开关为 0、空闲锁和无残留发流进程复查通过。`mvp-lab` 及旧 M1 ConfigMap 的缺席已单独验证，实际冗余资源清理完成。既有间歇丢包、秒级延迟和长期稳定性继续按问题记录跟踪。
 
-实际删除命令与恢复清单集中保存在 [resource-cleanup](../results/20261116-onsite-inspection/resource-cleanup/)。最终业务证据见 [`final-cleanup-regression-20261117/summary.json`](../results/20261116-onsite-inspection/resource-cleanup/remote-evidence/onsite-20261116/final-cleanup-regression-20261117/summary.json)，独立复核见 [`final-raw-evidence-audit.json`](../results/20261116-onsite-inspection/resource-cleanup/final-raw-evidence-audit.json)，收尾核查见 [`final-cleanup-audit.json`](../results/20261116-onsite-inspection/resource-cleanup/final-cleanup-audit.json)。
+实际删除命令与恢复清单集中保存在 [resource-cleanup](../../results/20261116-onsite-inspection/resource-cleanup)。最终业务证据见 [`final-cleanup-regression-20261117/summary.json`](../../results/20261116-onsite-inspection/resource-cleanup/remote-evidence/onsite-20261116/final-cleanup-regression-20261117/summary.json)，独立复核见 [`final-raw-evidence-audit.json`](../../results/20261116-onsite-inspection/resource-cleanup/final-raw-evidence-audit.json)，收尾核查见 [`final-cleanup-audit.json`](../../results/20261116-onsite-inspection/resource-cleanup/final-cleanup-audit.json)。
 
 ## 调研材料、复核方法与纠错
 
@@ -177,8 +179,8 @@ UERANSIM 不模拟真实无线调度，因此首版的 QoS 结论限定为当前
 
 ## M0/M1 执行入口与验证记录
 
-配置为 [`infra/cnfs/m1-proxy.yaml`](../infra/cnfs/m1-proxy.yaml)，镜像来源和 Digest 为
-[`m1-images.json`](../infra/cnfs/m1-images.json)，入口为 [`scripts/cnf-m1.py`](../scripts/cnf-m1.py)。
+配置为 [`infra/cnfs/m1-proxy.yaml`](../../infra/cnfs/m1-proxy.yaml)，镜像来源和 Digest 为
+[`m1-images.json`](../../infra/cnfs/m1-images.json)，入口为 [`scripts/cnf-m1.py`](../../scripts/cnf-m1.py)。
 仅面向 M0/M1 的固定实验，不是 R2.S4 通用编排器。
 
 M1 验收配置为 `cnf-m1-v3`；首轮部署和失败诊断的 v1/v2 配置随原始结果保留。当前集群已扩展到下节 M2，M1 固定项如下：
@@ -248,10 +250,10 @@ python3 scripts/free5gc-profile.py verify
 ### 2026-10-15 验证范围
 
 - [已验证] Tailscale/SSH 恢复后，三节点 Ready，15 个既有工作负载 Running、0 次重启；固定 Profile 严格 `verify` 通过，UE 注册、PDU Session、TUN Ping 通过。
-- [已验证] M0 入口在 VM1 执行通过并保存 Pod 身份、镜像、UE 地址与选路；证据见 [`results/20261015-cnf-service-chain-m0/`](../results/20261015-cnf-service-chain-m0/)。Ping 仅用于连通验收，不与历史 RTT 直接作性能比较。
+- [已验证] M0 入口在 VM1 执行通过并保存 Pod 身份、镜像、UE 地址与选路；证据见 [`results/20261015-cnf-service-chain-m0/`](../../results/20261015-cnf-service-chain-m0)。Ping 仅用于连通验收，不与历史 RTT 直接作性能比较。
 - [已验证] 固定 Envoy 镜像在 VM1 Docker 中以非 root、只读文件系统和无 capabilities 执行 `--mode validate`，配置校验通过；此项没有部署 Kubernetes 工作负载。
 - [已验证] 10 项证据判定单测在 Windows 和 VM1 通过，覆盖路径证据缺失、Pod 替换、声明/实际镜像不符及只有一条代理日志等情况。
-- [已验证] 已导入 VM1 后端镜像，执行服务端 dry-run、真实部署与受控配置修正；`probe-06` 的单流 TCP 上行和收尾严格验收通过。完整记录见 [`results/20261015-cnf-service-chain-m1/`](../results/20261015-cnf-service-chain-m1/)。
+- [已验证] 已导入 VM1 后端镜像，执行服务端 dry-run、真实部署与受控配置修正；`probe-06` 的单流 TCP 上行和收尾严格验收通过。完整记录见 [`results/20261015-cnf-service-chain-m1/`](../../results/20261015-cnf-service-chain-m1)。
 - [后续进展] M2 分类引导、M3 `tc`、M4 放置及 NetworkPolicy 正反例均已完成，证据见后续章节。M1 单次短时探测本身不等于 R2.S2 全阶段验收。
 
 | `probe-06` 观察 | 结果与口径 |
@@ -264,12 +266,12 @@ python3 scripts/free5gc-profile.py verify
 | 吞吐限制 | 发送统计窗口 5.000095 秒、约 5.203Mbps；接收窗口 15.040593 秒、约 1.730Mbps。窗口不一致沿用原始结果，不解释为丢包、不作为 `tc` 或容量结论 |
 
 `probe-01` 至 `probe-05` 的失败 summary 和原始材料均保留，`probe-04/05` 虽有业务字节也没有回填为成功。
-配置变化只滚动更新新增 CNF；镜像显示名误判、DNS 搜索域、只读临时目录和日志缓冲问题的完整处理记录见 [PS-007](../problem%20solve.md#ps-007cnf-首轮代理实验的镜像核验dns临时目录与日志采集问题)。
+配置变化只滚动更新新增 CNF；镜像显示名误判、DNS 搜索域、只读临时目录和日志缓冲问题的完整处理记录见 [PS-007](../问题排查.md#ps-007cnf-首轮代理实验的镜像核验dns临时目录与日志采集问题)。
 
 ## M2 分类与引导实验
 
-M2 在已验收的 M1 上扩展，输入为 [`m2-experiment.json`](../infra/cnfs/m2-experiment.json)，入口为
-[`scripts/cnf-m2.py`](../scripts/cnf-m2.py)。固定渲染器继承 M1 的镜像、资源和权限配置，生成 M2 ConfigMap、
+M2 在已验收的 M1 上扩展，输入为 [`m2-experiment.json`](../../infra/cnfs/m2-experiment.json)，入口为
+[`scripts/cnf-m2.py`](../../scripts/cnf-m2.py)。固定渲染器继承 M1 的镜像、资源和权限配置，生成 M2 ConfigMap、
 一个新增后端 Deployment/Service，以及现有 Envoy Deployment/Service 的覆盖；不重施加原后端或 5GC 清单。
 M1 已固化为本地提交 `9629c67`，M2 在 `codex/cnf-m2-steering` 分支继续，旧配置和结果不覆盖。
 
@@ -330,8 +332,8 @@ python3 scripts/cnf-m1.py probe --out /home/lhm/.work/cnf-m2-20261015/restored-m
 - [已验证] M1 在变更前再次完成端到端探测与收尾严格验收。
 - [已验证] `cnf-m2-v4` 配置通过实际 Envoy 镜像校验、服务端 dry-run 与受控更新；两类各一次固定时长 smoke 验证通过，不计正式验收。
 - [已验证] 8 项路由证据单测在 Windows 和 VM1 通过，覆盖错误后端 Cookie、错误 Cluster、旧会话日志、缺少连接、不完整字节和全零统计等情况。
-- [已记录，未接受] 初版日志刷新字段不被 Envoy 接受，预校验失败后未部署；v2 固定 16KiB 测量在两类各完成 6 次后，第 7 次 core 的接收统计为 0，整批停止。v3 的 256KiB 多块探测又少统计最后 4KiB，代理数据连接为 `UR`，仍判失败。没有合并这些成功片段凑足 20 次。具体观察与根因边界见 [PS-008](../problem%20solve.md#ps-008m2-固定字节数短会话的接收统计不完整)。
-- [已验证] v4 固定 1 秒的正式 `measure-02` 完成两类各 20/20，错误路由 0，收尾严格业务验收通过。数据见 [`results/20261015-cnf-service-chain-m2/`](../results/20261015-cnf-service-chain-m2/)，`measure-01` 与 `smoke-02` 的失败状态未改写，也未拼入本轮。
+- [已记录，未接受] 初版日志刷新字段不被 Envoy 接受，预校验失败后未部署；v2 固定 16KiB 测量在两类各完成 6 次后，第 7 次 core 的接收统计为 0，整批停止。v3 的 256KiB 多块探测又少统计最后 4KiB，代理数据连接为 `UR`，仍判失败。没有合并这些成功片段凑足 20 次。具体观察与根因边界见 [PS-008](../问题排查.md#ps-008m2-固定字节数短会话的接收统计不完整)。
+- [已验证] v4 固定 1 秒的正式 `measure-02` 完成两类各 20/20，错误路由 0，收尾严格业务验收通过。数据见 [`results/20261015-cnf-service-chain-m2/`](../../results/20261015-cnf-service-chain-m2)，`measure-01` 与 `smoke-02` 的失败状态未改写，也未拼入本轮。
 
 | 正式 `measure-02` 指标 | 结果与边界 |
 |---|---|
@@ -347,8 +349,8 @@ M2 本身没有 `tc`、NetworkPolicy、最大容量或长时间稳定性结论�
 
 ## M3 同节点下行整形实验
 
-M3 配置为 [`m3-experiment.json`](../infra/cnfs/m3-experiment.json)，部署与采集入口为
-[`cnf-m3.py`](../scripts/cnf-m3.py)，离线复核为 [`audit-cnf-m3.py`](../scripts/audit-cnf-m3.py)。
+M3 配置为 [`m3-experiment.json`](../../infra/cnfs/m3-experiment.json)，部署与采集入口为
+[`cnf-m3.py`](../../scripts/cnf-m3.py)，离线复核为 [`audit-cnf-m3.py`](../../scripts/audit-cnf-m3.py)。
 M2 已固化为本地提交 `748d025`，M3 从该提交在 `codex/cnf-m3-shaping` 分支继续。
 仍适用 R2.S2，不新增路线版本。
 
@@ -424,11 +426,11 @@ python3 scripts/cnf-m2.py measure --smoke --out <新的恢复验证目录>
 
 ### 2026-10-15 验收结果
 
-证据集中于 [`results/20261015-cnf-service-chain-m3/`](../results/20261015-cnf-service-chain-m3/)。
-[`preflight-01`](../results/20261015-cnf-service-chain-m3/preflight-01/summary.json) 的两条未整形下行路径均通过，
-[`deploy-01`](../results/20261015-cnf-service-chain-m3/deploy-01/summary.json) 保存 TBF 撤销/重建记录，
-[`smoke-01`](../results/20261015-cnf-service-chain-m3/smoke-01/summary.json) 只作探测；
-正式数据仅取 [`measure-01`](../results/20261015-cnf-service-chain-m3/measure-01/summary.json)。
+证据集中于 [`results/20261015-cnf-service-chain-m3/`](../../results/20261015-cnf-service-chain-m3)。
+[`preflight-01`](../../results/20261015-cnf-service-chain-m3/preflight-01/summary.json) 的两条未整形下行路径均通过，
+[`deploy-01`](../../results/20261015-cnf-service-chain-m3/deploy-01/summary.json) 保存 TBF 撤销/重建记录，
+[`smoke-01`](../../results/20261015-cnf-service-chain-m3/smoke-01/summary.json) 只作探测；
+正式数据仅取 [`measure-01`](../../results/20261015-cnf-service-chain-m3/measure-01/summary.json)。
 
 | 轮次 | core：5 Mbps 上限，接收 Mbps | edge：15 Mbps 上限，接收 Mbps |
 |---|---:|---:|
@@ -448,10 +450,10 @@ python3 scripts/cnf-m2.py measure --smoke --out <新的恢复验证目录>
 
 Windows 与 VM1 的 M1—M3 共 **31 项单测通过**。独立离线审计从原始接收字节/时长重算吞吐和中位数，
 核对 qdisc、Cookie、日志方向、资源对等、实例身份及 **36 项输入哈希**，结果见
-[`audit.json`](../results/20261015-cnf-service-chain-m3/audit.json)。审计器对零接收载荷、错误限速、Pod 替换、
+[`audit.json`](../../results/20261015-cnf-service-chain-m3/audit.json)。审计器对零接收载荷、错误限速、Pod 替换、
 被改写的中位数比值和缺失内存采样这 5 类损坏副本均拒绝通过，原始证据不变，见
-[`audit-negative-checks.json`](../results/20261015-cnf-service-chain-m3/audit-negative-checks.json)。
-[`runtime-inspection.txt`](../results/20261015-cnf-service-chain-m3/runtime-inspection.txt) 还记录两侧辅助容器的
+[`audit-negative-checks.json`](../../results/20261015-cnf-service-chain-m3/audit-negative-checks.json)。
+[`runtime-inspection.txt`](../../results/20261015-cnf-service-chain-m3/runtime-inspection.txt) 还记录两侧辅助容器的
 实际 `CapEff=0x1000`（仅 `NET_ADMIN`）、主容器能力为 0，以及 Pod `eth0` 的 1450 MTU/TBF 状态。
 复核此固定数据集可运行：
 
@@ -465,8 +467,8 @@ M3 验收结束时保留两侧 5/15 Mbps TBF 配置；随后 M4 已通过固定�
 ## M4 后端放置与跨节点路径实验
 
 M4 从 M3 提交 `ca0d064` 继续，分支为 `codex/cnf-m4-placement`。配置为
-[`m4-experiment.json`](../infra/cnfs/m4-experiment.json)，部署与测量入口为
-[`cnf-m4.py`](../scripts/cnf-m4.py)，离线审计为 [`audit-cnf-m4.py`](../scripts/audit-cnf-m4.py)。
+[`m4-experiment.json`](../../infra/cnfs/m4-experiment.json)，部署与测量入口为
+[`cnf-m4.py`](../../scripts/cnf-m4.py)，离线审计为 [`audit-cnf-m4.py`](../../scripts/audit-cnf-m4.py)。
 适用路线/阶段仍为 R2.S2；本实验只验证放置和路径可控。
 
 ### 单变量设置与证据
@@ -522,12 +524,12 @@ UPF 计数属于聚合关联证据，未开展逐流抓包；NetworkPolicy 正�
 
 ### 2026-10-15 验收结果
 
-原始证据见 [`results/20261015-cnf-service-chain-m4/`](../results/20261015-cnf-service-chain-m4/)。
-[`normalize-01`](../results/20261015-cnf-service-chain-m4/normalize-01/summary.json) 完成去整形，
-[`neutral-01`](../results/20261015-cnf-service-chain-m4/neutral-01/summary.json) 的同节点上下行 4 次探测通过；
-[`place-01`](../results/20261015-cnf-service-chain-m4/place-01/summary.json) 只应用 edge Deployment，
-[`smoke-01`](../results/20261015-cnf-service-chain-m4/smoke-01/summary.json) 的迁移后 4 次探测通过。
-正式数据仅取 [`measure-01`](../results/20261015-cnf-service-chain-m4/measure-01/summary.json)，不混入上述探测数据。
+原始证据见 [`results/20261015-cnf-service-chain-m4/`](../../results/20261015-cnf-service-chain-m4)。
+[`normalize-01`](../../results/20261015-cnf-service-chain-m4/normalize-01/summary.json) 完成去整形，
+[`neutral-01`](../../results/20261015-cnf-service-chain-m4/neutral-01/summary.json) 的同节点上下行 4 次探测通过；
+[`place-01`](../../results/20261015-cnf-service-chain-m4/place-01/summary.json) 只应用 edge Deployment，
+[`smoke-01`](../../results/20261015-cnf-service-chain-m4/smoke-01/summary.json) 的迁移后 4 次探测通过。
+正式数据仅取 [`measure-01`](../../results/20261015-cnf-service-chain-m4/measure-01/summary.json)，不混入上述探测数据。
 
 | 业务 | 实际后端节点 / 本轮 Pod IP | 上行 | 下行 | qdisc |
 |---|---|---:|---:|---|
@@ -541,23 +543,23 @@ UPF 计数属于聚合关联证据，未开展逐流抓包；NetworkPolicy 正�
 
 Windows 与 VM1 的 M1—M4 共 **41 项单测通过**，包含旧 Pod UID、错误节点、过期/非 Ready/重复 EndpointSlice、
 残留 TBF 与单变量清单检查。独立离线审计核对原始路径、实际端点与 PodCIDR、后端返回路由、资源/权限不变、身份、qdisc 及
-**55 项输入哈希**，见 [`audit.json`](../results/20261015-cnf-service-chain-m4/audit.json)。复核命令：
+**55 项输入哈希**，见 [`audit.json`](../../results/20261015-cnf-service-chain-m4/audit.json)。复核命令：
 
 ```bash
 python scripts/audit-cnf-m4.py results/20261015-cnf-service-chain-m4 --out <新的审计JSON路径>
 ```
 
 审计器对旧 Pod 端点、残留 TBF 和护栏中 Pod 被替换的三个损坏副本均拒绝通过，原始证据未改写，见
-[`audit-negative-checks.json`](../results/20261015-cnf-service-chain-m4/audit-negative-checks.json)。
+[`audit-negative-checks.json`](../../results/20261015-cnf-service-chain-m4/audit-negative-checks.json)。
 
 M4 验收后保留 core 在 VM1、edge 在 VM3 的无整形配置，后续 NetworkPolicy 在此基础上完成，见下节。
 
 ## NetworkPolicy 隔离正反例与阶段收尾
 
-配置为 [`networkpolicy.yaml`](../infra/cnfs/networkpolicy.yaml) 与
-[`networkpolicy-experiment.json`](../infra/cnfs/networkpolicy-experiment.json)，入口为
-[`cnf-networkpolicy.py`](../scripts/cnf-networkpolicy.py)，独立离线审计为
-[`audit-cnf-networkpolicy.py`](../scripts/audit-cnf-networkpolicy.py)。
+配置为 [`networkpolicy.yaml`](../../infra/cnfs/networkpolicy.yaml) 与
+[`networkpolicy-experiment.json`](../../infra/cnfs/networkpolicy-experiment.json)，入口为
+[`cnf-networkpolicy.py`](../../scripts/cnf-networkpolicy.py)，独立离线审计为
+[`audit-cnf-networkpolicy.py`](../../scripts/audit-cnf-networkpolicy.py)。
 配置版本 `cnf-netpol-v1` 从 M4 提交 `790fd4f` 继续，分支 `codex/cnf-networkpolicy`；路线/阶段仍为 R2.S2。
 
 ### 策略边界
@@ -625,8 +627,8 @@ M4 的旧 `measure` 要求无策略，不能直接用于当前保护状态；严
 
 ### 2026-10-15 验收结果
 
-原始证据见 [`results/20261015-cnf-service-chain-networkpolicy/`](../results/20261015-cnf-service-chain-networkpolicy/)，
-正式批次为 [`run-01`](../results/20261015-cnf-service-chain-networkpolicy/run-01/summary.json)。
+原始证据见 [`results/20261015-cnf-service-chain-networkpolicy/`](../../results/20261015-cnf-service-chain-networkpolicy)，
+正式批次为 [`run-01`](../../results/20261015-cnf-service-chain-networkpolicy/run-01/summary.json)。
 无策略对照 15/15 可达；初次隔离 5 次允许、10 次拒绝均正确；撤销后同一 15 个连接目标恢复可达；
 重加后的正式矩阵为 **15 次允许、30 次拒绝**，另 6 次 FQDN 解析成功。
 策略生效后的 UE 上下行各 5/5，共 20 个唯一 Cookie、40 条正确代理连接，错误路由为 0；接收载荷 12,779,520 字节。
@@ -635,9 +637,9 @@ M4 的旧 `measure` 要求无策略，不能直接用于当前保护状态；严
 80 次 UPF 内存采样峰值 13.0390625 MiB，属于离散采样峰值。
 临时 Pod 已删除；部署前、创建测试 Pod 后、UE 业务结束后和清理后均完成严格 5GC 验收。
 Windows 与 VM1 共 **50 项单测通过**。独立审计复核原始连接的 ABA 对照、业务路径、身份和 **14 项输入哈希**，见
-[`audit.json`](../results/20261015-cnf-service-chain-networkpolicy/audit.json)；
+[`audit.json`](../../results/20261015-cnf-service-chain-networkpolicy/audit.json)；
 4 类损坏证据副本均被拒绝，原始材料不变，见
-[`audit-negative-checks.json`](../results/20261015-cnf-service-chain-networkpolicy/audit-negative-checks.json)。
+[`audit-negative-checks.json`](../../results/20261015-cnf-service-chain-networkpolicy/audit-negative-checks.json)。
 
 ```bash
 python scripts/audit-cnf-networkpolicy.py results/20261015-cnf-service-chain-networkpolicy/run-01 --out <新的审计JSON路径>
@@ -650,8 +652,8 @@ python scripts/audit-cnf-networkpolicy.py results/20261015-cnf-service-chain-net
 ## R2.S3 固定 Profile 与可重复部署测量
 
 R2.S3 从隔离验收提交 `444698e` 继续，分支为 `codex/cnf-reproducible-profile`。
-统一入口 [`cnf-profile.py`](../scripts/cnf-profile.py) 读取
-[`service-chain-profile.json`](../infra/cnfs/service-chain-profile.json)，配置版本为 `cnf-service-chain-v1`。
+统一入口 [`cnf-profile.py`](../../scripts/cnf-profile.py) 读取
+[`service-chain-profile.json`](../../infra/cnfs/service-chain-profile.json)，配置版本为 `cnf-service-chain-v1`。
 它锁定 14 个既有配置/脚本输入的 LF SHA256，复用已验收实现，不覆盖 M1—M4 或 NetworkPolicy 的历史入口。
 新测量元数据明确标为 R2.S3；继承的业务参数仍来自已锁定的 S2 资产。
 
@@ -717,24 +719,24 @@ python3 scripts/cnf-profile.py measure --out <新目录>/protected-measure
 保护状态测量不重复撤销策略，S2 的 ABA 对照保留为历史验收依据。
 所有状态继续沿用 Pod/容器身份、重启与 512MiB UPF 内存护栏，失败批次不补测或拼接。
 
-独立审计入口为 [`audit-cnf-profile.py`](../scripts/audit-cnf-profile.py)，从原始数据复核重复 apply、受控重建、
+独立审计入口为 [`audit-cnf-profile.py`](../../scripts/audit-cnf-profile.py)，从原始数据复核重复 apply、受控重建、
 恢复轨迹、相同测量配置、动态 Pod/IP 证据、吞吐中位数与输入哈希，不依赖仅汇总的“通过”标记。
 
 ### 2026-10-16 实机验收结果
 
 日期按 Asia/Shanghai 归档，原始日志保留 UTC 时间戳。证据为
-[`results/20261016-cnf-service-chain-profile/`](../results/20261016-cnf-service-chain-profile/)，共 13 个独立操作目录。
+[`results/20261016-cnf-service-chain-profile/`](../../results/20261016-cnf-service-chain-profile)，共 13 个独立操作目录。
 所有操作均从当次已校验状态执行，不使用失败轮次拼接成功结果。
 
 | 验收项 | 实际结果与证据 |
 |---|---|
 | 状态与输入固定 | 四状态唯一识别和实机切换通过；14 个继承输入固定，每次元数据另记录 Profile/入口哈希 |
-| 幂等部署 | [`apply-idempotent-01`](../results/20261016-cnf-service-chain-profile/apply-idempotent-01/summary.json)、`02`、`03` 三次均不改变任何 Pod/容器身份或重启数 |
-| 失败回滚 | [`recovery-01`](../results/20261016-cnf-service-chain-profile/recovery-01/recovery.json) 实际从 `protected` 切到 `neutral`，专用预设失败后回到 `protected`，随后完整业务测量通过 |
-| 受控重建 | [`rebuild-01`](../results/20261016-cnf-service-chain-profile/rebuild-01/summary.json) 的 3 个 CNF Pod UID 均实际变化；Service UID、ClusterIP、NodePort 保留 |
-| 整形与快照恢复 | `qos-apply-01` → [`qos-measure-01`](../results/20261016-cnf-service-chain-profile/qos-measure-01/summary.json) → [`restore-01`](../results/20261016-cnf-service-chain-profile/restore-01/summary.json)；恢复使用转换前快照重新生成固定保护状态 |
+| 幂等部署 | [`apply-idempotent-01`](../../results/20261016-cnf-service-chain-profile/apply-idempotent-01/summary.json)、`02`、`03` 三次均不改变任何 Pod/容器身份或重启数 |
+| 失败回滚 | [`recovery-01`](../../results/20261016-cnf-service-chain-profile/recovery-01/recovery.json) 实际从 `protected` 切到 `neutral`，专用预设失败后回到 `protected`，随后完整业务测量通过 |
+| 受控重建 | [`rebuild-01`](../../results/20261016-cnf-service-chain-profile/rebuild-01/summary.json) 的 3 个 CNF Pod UID 均实际变化；Service UID、ClusterIP、NodePort 保留 |
+| 整形与快照恢复 | `qos-apply-01` → [`qos-measure-01`](../../results/20261016-cnf-service-chain-profile/qos-measure-01/summary.json) → [`restore-01`](../../results/20261016-cnf-service-chain-profile/restore-01/summary.json)；恢复使用转换前快照重新生成固定保护状态 |
 | 跨节点策略开关 | `placed-apply-01` → `placed-restore-01` 通过；仅撤销/恢复策略，Pod 身份不变 |
-| 独立重复测量 | [`protected-measure-01`](../results/20261016-cnf-service-chain-profile/protected-measure-01/summary.json) 与 [`02`](../results/20261016-cnf-service-chain-profile/protected-measure-02/summary.json) 配置相同，中间经历 CNF 重建和状态切换；两批分别完整验收 |
+| 独立重复测量 | [`protected-measure-01`](../../results/20261016-cnf-service-chain-profile/protected-measure-01/summary.json) 与 [`02`](../../results/20261016-cnf-service-chain-profile/protected-measure-02/summary.json) 配置相同，中间经历 CNF 重建和状态切换；两批分别完整验收 |
 
 两批保护状态各完成 20/20 会话，每批 core/edge 上下行各 5 次、40 条正确代理连接，
 隔离矩阵各为 15 次允许、30 次拒绝，DNS 正确；测量期间不撤销策略，临时测试 Pod 均已清理。
@@ -747,9 +749,9 @@ qdisc 与代理路径证据完整，满足原 5/15 Mbps 阈值。
 各测量批次内身份稳定。26 份服务检查记录中的三个 Service UID、VIP 和端口一致，最终容器重启数为 0。
 280 次 UPF 内存采样峰值为 16.75390625 MiB，仅为离散采样峰值；各操作严格 5GC 验收均通过。
 Windows 与 VM1 共 **58 项单测通过**，独立审计 **208 项输入哈希**匹配，结果见
-[`audit.json`](../results/20261016-cnf-service-chain-profile/audit.json)。
+[`audit.json`](../../results/20261016-cnf-service-chain-profile/audit.json)。
 快照哈希改写、Service 被替换、绕过成功、错误整形速率及 5GC Pod 替换这 5 类损坏副本均被审计器拒绝，原始证据不变，见
-[`audit-negative-checks.json`](../results/20261016-cnf-service-chain-profile/audit-negative-checks.json)。
+[`audit-negative-checks.json`](../../results/20261016-cnf-service-chain-profile/audit-negative-checks.json)。
 
 ```bash
 python scripts/audit-cnf-profile.py results/20261016-cnf-service-chain-profile --out <新的审计JSON路径>
@@ -761,22 +763,22 @@ python scripts/audit-cnf-profile.py results/20261016-cnf-service-chain-profile -
 ### 2026-10-16 主目录 main 回归测试
 
 在 `E:\GPT-project\postgraduate-analyse` 的 `main` 上运行测试，并从该 Git 树导出源码到 VM1 复验；证据归入
-[`results/20261016-cnf-service-chain-regression/`](../results/20261016-cnf-service-chain-regression/)，来源提交和入口修复记录见其中 `metadata.json`。
+[`results/20261016-cnf-service-chain-regression/`](../../results/20261016-cnf-service-chain-regression)，来源提交和入口修复记录见其中 `metadata.json`。
 Windows 和 VM1 均为 80 项测试中 79 项通过、1 项 Helm 集成因环境开关跳过；随后在 VM1 单独补跑该集成项。
-专项验证发现入口执行位及 Windows 导出的换行问题，修正后真实 Helm 的重复渲染、post-renderer 一致性测试 1/1 通过；两次失败日志保留，详见 [PS-009](../problem%20solve.md#ps-009windows-导出源码后的-helm-post-renderer-启动失败)。
+专项验证发现入口执行位及 Windows 导出的换行问题，修正后真实 Helm 的重复渲染、post-renderer 一致性测试 1/1 通过；两次失败日志保留，详见 [PS-009](../问题排查.md#ps-009windows-导出源码后的-helm-post-renderer-启动失败)。
 
 三台 VM SSH 可达、三个节点 Ready；严格 `check` 确认为 `protected`。新的一批业务完成两类上下行各 5/5、共 20 个独立会话及 40 条正确代理连接，接收载荷 12,779,520 字节；
 三轮隔离矩阵共 15 次允许、30 次拒绝、6 次 DNS 成功。原有 15 个 5GC Pod 和 3 个 CNF Pod 身份不变，Service 与策略身份不变，最终重启数为 0，测试 Pod 已清理。
-79 次 UPF 内存采样峰值 11.52734375 MiB。原始证据复核与 32 项输入哈希通过，见 [`audit.json`](../results/20261016-cnf-service-chain-regression/audit.json)；
+79 次 UPF 内存采样峰值 11.52734375 MiB。原始证据复核与 32 项输入哈希通过，见 [`audit.json`](../../results/20261016-cnf-service-chain-regression/audit.json)；
 旧 S3 验收的 208 项输入哈希与原始证据也重新审计通过，见同目录 `historical-s3-audit.json`。
 本次是已完成基线的回归，不新增 QoS、长期稳定性或 R2.S4 确定性编排验收结论。
 
 ## 固定配置联合功能检查
 
 适用 R2.S4，补充既有 M2/M3/M4 的固定组合验证，不改变历史实验结论，也不作为自主识别或通用编排验收。
-入口为 [`cnf-joint-check.py`](../scripts/cnf-joint-check.py)，参数冻结于
-[`joint-check-experiment.json`](../infra/cnfs/joint-check-experiment.json)，原始复核入口为
-[`audit-cnf-joint-check.py`](../scripts/audit-cnf-joint-check.py)。
+入口为 [`cnf-joint-check.py`](../../scripts/cnf-joint-check.py)，参数冻结于
+[`joint-check-experiment.json`](../../infra/cnfs/joint-check-experiment.json)，原始复核入口为
+[`audit-cnf-joint-check.py`](../../scripts/audit-cnf-joint-check.py)。
 
 固定路径为现有单 UE → gNB → UPF → VM1 Envoy → core（VM1）/edge（VM3）。
 分类、代理和引导复用预设 TCP 31201/31202 映射，保留两条 NetworkPolicy；后端同镜像、同资源。
@@ -798,8 +800,8 @@ B 阶段还要求 TBF 字节/包/overlimit 增长。计数是路径关联证据�
 其他工作负载从准备前至恢复后须保持。共享 E2/E3 文件锁，普通异常恢复已知后端配置，严格复验会话、配置和无队列残留；
 不覆盖断电、执行器强杀或任意外部配置漂移后的自动恢复。
 
-**2026-10-21 实机结果。** 正式批次为 [`run-01`](../results/20261021-cnf-joint-check/run-01/)，
-汇总与输入版本见 [`metadata.json`](../results/20261021-cnf-joint-check/metadata.json)。参数和门槛没有在测量后放宽。
+**2026-10-21 实机结果。** 正式批次为 [`run-01`](../../results/20261021-cnf-joint-check/run-01)，
+汇总与输入版本见 [`metadata.json`](../../results/20261021-cnf-joint-check/metadata.json)。参数和门槛没有在测量后放宽。
 
 | 阶段 | 会话数 | core 接收中位 Mbps | edge 接收中位 Mbps | 结果 |
 |---|---:|---:|---:|---|
@@ -813,9 +815,9 @@ B 阶段还要求 TBF 字节/包/overlimit 增长。计数是路径关联证据�
 两侧辅助容器及 TBF 已撤除，终态 `protected`；Service、路由、策略、UE 会话绑定及其他夹具与起点匹配，严格 5GC 复验通过。
 
 VM1 与 Windows 从原始接收字节/时间、代理日志、后端 Cookie、端点、队列和采样重算一致，
-见 [`audit-windows.json`](../results/20261021-cnf-joint-check/run-01/audit-windows.json)；92 项输入哈希绑定当轮源码和配置。
+见 [`audit-windows.json`](../../results/20261021-cnf-joint-check/run-01/audit-windows.json)；92 项输入哈希绑定当轮源码和配置。
 本地 311 项测试中 310 通过、1 项条件跳过，新增 10 项联合检查测试；
-[`12 类损坏证据`](../results/20261021-cnf-joint-check/negative-audit-checks.json) 均拒绝，原始证据未改写。
+[`12 类损坏证据`](../../results/20261021-cnf-joint-check/negative-audit-checks.json) 均拒绝，原始证据未改写。
 
 结论限定为：预设端口分类、代理、静态引导、跨节点测试服务接入和下行带宽控制在这一固定配置下共同工作正常。
 它补齐小实验的固定组合验收，不新增业务自主识别、动态 CNF 编排、原生 5G QoS、并发隔离或时延/丢包 SLA 结论；
@@ -851,9 +853,9 @@ B 首轮能力结论与 C1/C2 的独立方向带宽结果见下方，后续进�
 
 ### A 双 UE 低负载基线的实现与验收
 
-固定配置为 [`multi-ue-experiment.json`](../infra/cnfs/multi-ue-experiment.json)，执行入口为
-[`cnf-multi-ue.py`](../scripts/cnf-multi-ue.py)，独立审计入口为 [`audit-cnf-multi-ue.py`](../scripts/audit-cnf-multi-ue.py)。
-新增 [`UE2 测试订阅`](../infra/free5gc-test-subscriber-ue2.json) 的 SUPI 为 `imsi-208930000000002`，认证材料与 UE1 不同，仅用于隔离实验。
+固定配置为 [`multi-ue-experiment.json`](../../infra/cnfs/multi-ue-experiment.json)，执行入口为
+[`cnf-multi-ue.py`](../../scripts/cnf-multi-ue.py)，独立审计入口为 [`audit-cnf-multi-ue.py`](../../scripts/audit-cnf-multi-ue.py)。
+新增 [`UE2 测试订阅`](../../infra/free5gc-test-subscriber-ue2.json) 的 SUPI 为 `imsi-208930000000002`，认证材料与 UE1 不同，仅用于隔离实验。
 
 为避免单个 iperf3 服务进程拒绝第二个客户端，使用独立命名空间 `cnf-multi-ue` 中的专用 Envoy 和四个按用户分开的后端进程。
 core 副本在 VM1，edge 副本在 VM3，与原链路使用相同锁定镜像和资源；新副本是并发测试夹具，不替换原来的 `cnf-lab`。
@@ -886,7 +888,7 @@ python3 scripts/cnf-multi-ue.py check --out <新目录>/final-check
 源地址与目标端口、独立 Cookie、两条代理连接、正确后端且其他三个后端不命中、UPF 双向计数均须对应；UPF 计数仍为聚合证据，不声称逐包追踪。
 每组持续检查身份及 UPF 512MiB 内存护栏。正式失败后停止，不覆盖目录或补轮；历史失败、恢复和正式结果分别保留。
 
-**2026-10-20 实机结果。** 证据为 [`results/20261020-cnf-multi-ue/`](../results/20261020-cnf-multi-ue/)。测试前 UE1 虽持有会话/IP，但旧 RRC 上下文相关异常导致隧道不通；保存 `preflight-01` 后仅重建 UE1，紧接着的 TUN 未就绪失败保留为 `preflight-02`，最终 `preflight-03` 严格验收通过。详见 [PS-010](../problem%20solve.md#ps-010ue-保留会话与-ip但旧-rrc-上下文导致业务不通)。下列稳定性比较均以恢复后的部署前快照为起点。
+**2026-10-20 实机结果。** 证据为 [`results/20261020-cnf-multi-ue/`](../../results/20261020-cnf-multi-ue)。测试前 UE1 虽持有会话/IP，但旧 RRC 上下文相关异常导致隧道不通；保存 `preflight-01` 后仅重建 UE1，紧接着的 TUN 未就绪失败保留为 `preflight-02`，最终 `preflight-03` 严格验收通过。详见 [PS-010](../问题排查.md#ps-010ue-保留会话与-ip但旧-rrc-上下文导致业务不通)。下列稳定性比较均以恢复后的部署前快照为起点。
 
 | 批次 | 结果与边界 |
 |---|---|
@@ -898,19 +900,19 @@ python3 scripts/cnf-multi-ue.py check --out <新目录>/final-check
 
 单独、预检和正式三批合计 56 个唯一 Cookie、112 条代理连接、70,647,808 字节接收载荷；合计仅表达证据数量，不合并为同一性能批次。
 原有 18 个 Pod 在 64 份身份检查中未变，24 个受监测 Pod 的测量身份保持一致；8 份夹具资源记录中的 Service/策略/配置身份与规范一致。
-415 次 UPF 内存采样峰值为 **11.90234375 MiB**，仅为离散采样峰值。100 项输入哈希匹配，原始业务、用户绑定、后端命中、实际重叠与收尾状态均经独立离线审计，见 [`audit.json`](../results/20261020-cnf-multi-ue/audit.json)。
-源哈希改写、错误 UE 绑定、Cookie 出现在错误后端、伪造串行时间窗、SMF 被替换、策略绕过这 6 类损坏副本全部被拒绝，原始材料哈希不变，见 [`audit-negative-checks.json`](../results/20261020-cnf-multi-ue/audit-negative-checks.json)。
+415 次 UPF 内存采样峰值为 **11.90234375 MiB**，仅为离散采样峰值。100 项输入哈希匹配，原始业务、用户绑定、后端命中、实际重叠与收尾状态均经独立离线审计，见 [`audit.json`](../../results/20261020-cnf-multi-ue/audit.json)。
+源哈希改写、错误 UE 绑定、Cookie 出现在错误后端、伪造串行时间窗、SMF 被替换、策略绕过这 6 类损坏副本全部被拒绝，原始材料哈希不变，见 [`audit-negative-checks.json`](../../results/20261020-cnf-multi-ue/audit-negative-checks.json)。
 Windows 和 VM1 各发现 95 项测试，94 项通过、1 项既有 Helm 集成按环境开关跳过；Envoy 新配置使用实际镜像验证通过。测试结果文件与动作元数据均保存在本次证据目录。
 
 当前保留 UE2 与专用夹具供后续核查使用；原 `cnf-lab` 继续为 `protected`，未启用整形或新的 5G QoS 策略。本结果证明该专用 TCP 夹具下的低负载双 UE 并发，不证明拥塞保底、优先级、自主需求识别、长期稳定性或无线 SLA；R2.S4 整体与 Agent 均未完成。
 
 ### B 5G QoS 能力探针
 
-输入为 [`qos-probe.json`](../infra/cnfs/qos-probe.json)，执行与恢复入口为
-[`cnf-qos-probe.py`](../scripts/cnf-qos-probe.py)，独立复核为
-[`audit-cnf-qos-probe.py`](../scripts/audit-cnf-qos-probe.py)。证据归入
-[`results/20261020-cnf-qos-probe/`](../results/20261020-cnf-qos-probe/)，前三次失败独立保留，问题详见
-[PS-011](../problem%20solve.md#ps-011qos-探针的-tcp-结束语义与-ue-自动补建会话竞态)。
+输入为 [`qos-probe.json`](../../infra/cnfs/qos-probe.json)，执行与恢复入口为
+[`cnf-qos-probe.py`](../../scripts/cnf-qos-probe.py)，独立复核为
+[`audit-cnf-qos-probe.py`](../../scripts/audit-cnf-qos-probe.py)。证据归入
+[`results/20261020-cnf-qos-probe/`](../../results/20261020-cnf-qos-probe)，前三次失败独立保留，问题详见
+[PS-011](../问题排查.md#ps-011qos-探针的-tcp-结束语义与-ue-自动补建会话竞态)。
 
 **执行范围。** 保留 A 的 24 个 Pod、原 `protected` 和专用四路 TCP 夹具，只对 UE2 的
 `subscriptionData.provisionedData.smData` 记录中 `dnnConfigurations.internet.sessionAmbr` 的上/下行两个字段做比较后更新。
@@ -930,7 +932,7 @@ gtp5g v0.9.5、内核 `6.8.0-138-generic` 和 UERANSIM v3.2.7。初始 gtp5g `Qo
 每 UE 两条 PDR 关联一条默认 QoS QER 和一条速率 QER；QFI 均为 1，但 SEID 不同。
 按 UE 动态 IP → PDR → SEID/关联 QER 验证速率字段，不能用全局 QFI=1 区分用户。
 上游 gtp5g 的 MBR 路径创建令牌桶并在开关开启时检查包；本次读取的已安装模块版本、模块哈希和干净 v0.9.5 源码信息见
-[`kernel-source-inspection.json`](../results/20261020-cnf-qos-probe/kernel-source-inspection.json)。这类 policer 超额丢包，不构成最低带宽调度器。
+[`kernel-source-inspection.json`](../../results/20261020-cnf-qos-probe/kernel-source-inspection.json)。这类 policer 超额丢包，不构成最低带宽调度器。
 
 另外核查了 [UERANSIM v3.2.7 gNB 数据转发](https://github.com/aligungr/UERANSIM/blob/v3.2.7/src/gnb/gtp/task.cpp)
 和 [RateLimiter](https://github.com/aligungr/UERANSIM/blob/v3.2.7/src/gnb/gtp/utils.cpp)：gNB 在建会话时将 Session-AMBR 写入自己的上下行令牌桶，
@@ -980,23 +982,23 @@ gtp5g v0.9.5、内核 `6.8.0-138-generic` 和 UERANSIM v3.2.7。初始 gtp5g `Qo
 实际速率数值以 UE 会话和内核 PDR/QER 读回为证；恢复期通过实时选择采集保存了 SMF 的 PFCP 删除/建立成功响应。
 本轮未抓取 PFCP 报文体或 GTP-U 包级 QFI，不把这些日志描述为逐字段 PFCP 抓包闭合。
 
-Windows 与 VM1 的独立原始数据审计一致，见 [`audit.json`](../results/20261020-cnf-qos-probe/audit.json) 和
-[`audit-vm1.json`](../results/20261020-cnf-qos-probe/audit-vm1.json)；24 项执行输入哈希匹配。
+Windows 与 VM1 的独立原始数据审计一致，见 [`audit.json`](../../results/20261020-cnf-qos-probe/audit.json) 和
+[`audit-vm1.json`](../../results/20261020-cnf-qos-probe/audit-vm1.json)；24 项执行输入哈希匹配。
 源码哈希、错误 UE、跨会话 QER、错误开关、改写速率、未恢复策略、重复会话、SMF 替换、错误后端 Cookie、缺轮、缺源码哈希和提前重置，
-共 12 类损坏副本全部拒绝，正式原始材料哈希不变，见 [`audit-negative-checks.json`](../results/20261020-cnf-qos-probe/audit-negative-checks.json)。
+共 12 类损坏副本全部拒绝，正式原始材料哈希不变，见 [`audit-negative-checks.json`](../../results/20261020-cnf-qos-probe/audit-negative-checks.json)。
 当前 Windows 和 VM1 各发现 113 项测试、112 项通过、1 项既有 Helm 集成按环境开关跳过。
 
 审计区分“证据有效”和“网络目标通过”：最初分析器把小于 0.1 Mbps 的完整正速率观测直接当作无效数据；
 修订后保留原 10%-of-cap 诊断线及其失败结果，输出 `networkAcceptance` 未通过，不丢弃退化轮次。
 执行时的 4 项 B 专用输入按原哈希归档在 `probe-04/executed-inputs/`，新分析器另外记录自身哈希；
 未修改原执行元数据或重算旧输入哈希。原分析器失败输出与修订依据见
-[`analysis-revision.json`](../results/20261020-cnf-qos-probe/analysis-revision.json)。因此 `audit.outcome=passed` 只表示证据复核通过，绝不表示 UPF 开启组 QoS 合格。
+[`analysis-revision.json`](../../results/20261020-cnf-qos-probe/analysis-revision.json)。因此 `audit.outcome=passed` 只表示证据复核通过，绝不表示 UPF 开启组 QoS 合格。
 
 ### C 共享瓶颈竞争：容器化调度与受控需求
 
-配置为 [`contention-experiment.json`](../infra/cnfs/contention-experiment.json)，入口为
-[`cnf-contention.py`](../scripts/cnf-contention.py)，独立审计为
-[`audit-cnf-contention.py`](../scripts/audit-cnf-contention.py)。首轮 C1 明确限定为下行 UDP 竞争；
+配置为 [`contention-experiment.json`](../../infra/cnfs/contention-experiment.json)，入口为
+[`cnf-contention.py`](../../scripts/cnf-contention.py)，独立审计为
+[`audit-cnf-contention.py`](../../scripts/audit-cnf-contention.py)。首轮 C1 明确限定为下行 UDP 竞争；
 原 A 的 TCP/Envoy 链路与 B 的原订阅保持，原生 UPF QoS 开关为 0。
 这里先使用正确的受控需求标签，不引入自主识别、PCF 策略通知或 QFI 到 TC 的适配。
 
@@ -1053,7 +1055,7 @@ UDP 丢包来自接收端计数，并分别保留稳态与完整会话统计；�
 
 **2026-10-20 正式结果与代价。** `measure-01` 已完整采集 20 组/40 个唯一 Cookie；
 VM1 与 Windows 独立审计完全一致，证据完整性与预先固定的带宽诊断合同均通过，24 项输入哈希匹配且没有执行源码差异。
-`pilot-05` 的 8 组/16 次会话单独审计通过，不并入下表；兼容性失败、恢复与小批版本保留，故障见 [PS-012](../problem%20solve.md#ps-012旧版-tc-输出与反向-udp-汇总字段导致-c-采集失败)。
+`pilot-05` 的 8 组/16 次会话单独审计通过，不并入下表；兼容性失败、恢复与小批版本保留，故障见 [PS-012](../问题排查.md#ps-012旧版-tc-输出与反向-udp-汇总字段导致-c-采集失败)。
 
 下表吞吐为每模式三轮稳态中位数，丢包为三轮接收区间的丢失/总数据报合并比例；RTT 为各轮稳态 p95 的范围。
 未整形行只有前后两个对照，不能视为三轮。
@@ -1081,19 +1083,19 @@ TC 根速率的计费口径还覆盖报文头、探针和控制流，接收有�
 接收吞吐由客户端逐区间字节重算并与队列计数核对；旧版反向 UDP 的结束字节字段不用于接收吞吐。
 RTT 的 p50/p99 与逐组丢包保留在原始审计/汇总中。6000 个探针均有回复，但 ICMP 与 UDP 即使同 HTB 类也可能受到 FQ-CoDel 不同流队列的处理，不能据此推导 UDP 无丢包或应用时延保障。
 
-**可复核产出与剩余范围。** 入口为 [`metadata.json`](../results/20261020-cnf-contention/metadata.json)、
-[`正式原始组`](../results/20261020-cnf-contention/measure-01/groups.json)、
-[`Windows 审计`](../results/20261020-cnf-contention/audit.json)、[`VM1 审计`](../results/20261020-cnf-contention/audit-formal-vm1.json)。
+**可复核产出与剩余范围。** 入口为 [`metadata.json`](../../results/20261020-cnf-contention/metadata.json)、
+[`正式原始组`](../../results/20261020-cnf-contention/measure-01/groups.json)、
+[`Windows 审计`](../../results/20261020-cnf-contention/audit.json)、[`VM1 审计`](../../results/20261020-cnf-contention/audit-formal-vm1.json)。
 Windows/VM1 均发现 129 项单测，128 通过、1 项条件 Helm 集成测试跳过，其中新增 16 项 C 单测；
-[`16 类损坏拒绝`](../results/20261020-cnf-contention/audit-negative-checks.json) 覆盖源码、身份、并发、分类器、容量、原生开关、RTT 绕行、SMF 替换、轮次及恢复，原始正式数据哈希保持不变。
+[`16 类损坏拒绝`](../../results/20261020-cnf-contention/audit-negative-checks.json) 覆盖源码、身份、并发、分类器、容量、原生开关、RTT 绕行、SMF 替换、轮次及恢复，原始正式数据哈希保持不变。
 首轮 C1 只形成这一双 UE 直接 N6 下行夹具的带宽与调度能力：上行竞争、真实混合业务、长期稳定性仍待验证；
 业务时延/丢包保障须先在 D 明确目标和依据，再设计对应实验。PCF/SMF、QoS Flow/QFI、5QI 驱动调度尚未补齐，C1 不替代 B 的原生能力结论。
 本脚本的固定策略准入检查也不等于 E 通用规划器，需求识别与 Agent 尚未实现。阶段状态仍以总路线为准。
 
 #### C2 上行竞争：入口 IFB 与服务端接收证据
 
-配置为 [`contention-uplink-experiment.json`](../infra/cnfs/contention-uplink-experiment.json)，执行与审计分别为
-[`cnf-contention-uplink.py`](../scripts/cnf-contention-uplink.py)、[`audit-cnf-contention-uplink.py`](../scripts/audit-cnf-contention-uplink.py)。
+配置为 [`contention-uplink-experiment.json`](../../infra/cnfs/contention-uplink-experiment.json)，执行与审计分别为
+[`cnf-contention-uplink.py`](../../scripts/cnf-contention-uplink.py)、[`audit-cnf-contention-uplink.py`](../../scripts/audit-cnf-contention-uplink.py)。
 保留 C1 的配置、源码和证据，新增独立 `cnf-contention-uplink/cnf-c2-endpoint` 三容器 Pod，使用同一固定镜像及权限边界。
 NodePort 31403/31404 对应两个服务端口 5201/5202，服务端以 JSON 输出精确接收区间；所有原 25 个 Pod 纳入保护，共监测 26 个 Pod。
 
@@ -1123,7 +1125,7 @@ IFB 内核能力已在 C1 Pod 中短暂创建/删除接口验证，探针已撤�
 该组接收吞吐约 1.932/7.726 Mbps；低用户实际发送约 8 Mbps、UDP 丢包约 75.87%。
 探针全程 150 发/40 收、丢失 73.33%；收到回复的全程 RTT 均值 208.053 ms、最大 344.428 ms。
 这些是真实不利观测，不能按“采集兼容性”抹去，也不能用其他成功轮次外推低时延保障。
-具体根因尚未证明，原始 FQ-CoDel 流/丢弃计数保留，见 [PS-013](../problem%20solve.md#ps-013c2-低分配用户的-rtt-恶化与观测完整性)。
+具体根因尚未证明，原始 FQ-CoDel 流/丢弃计数保留，见 [PS-013](../问题排查.md#ps-013c2-低分配用户的-rtt-恶化与观测完整性)。
 
 后续 `cnf-contention-uplink-v2` 只调整观测处理：每会话仍要求实际发 150 个探针，仍以至少 30 个稳态回复才报告分位数；
 不足时保留丢包、标记 `insufficient`、分位数为 `null`，继续完整采集后续带宽组；完全无回复也不伪造 RTT。
@@ -1154,13 +1156,13 @@ IFB 内核能力已在 C1 Pod 中短暂创建/删除接口验证，探针已撤�
 原 C1/A/protected、单会话、双向 1000 Mbps AMBR 和原生 UPF QoS 关闭状态严格复验通过。新增上行 Pod/Service/策略保留、不再整形。
 资源仍使用 v1 所有权标记，完整观测批次为 v2；没有借此重建网元或更改原实验镜像。
 
-证据入口为 [`C2 metadata`](../results/20261020-cnf-contention-uplink/metadata.json)、
-[`完整原始组`](../results/20261020-cnf-contention-uplink/measure-02/groups.json)、
-[`正式审计`](../results/20261020-cnf-contention-uplink/audit.json)、
-[`首批异常与版本差异`](../results/20261020-cnf-contention-uplink/incomplete-batch-diagnostic.json)、
-[`软件环境`](../results/20261020-cnf-contention-uplink/environment.json)。
+证据入口为 [`C2 metadata`](../../results/20261020-cnf-contention-uplink/metadata.json)、
+[`完整原始组`](../../results/20261020-cnf-contention-uplink/measure-02/groups.json)、
+[`正式审计`](../../results/20261020-cnf-contention-uplink/audit.json)、
+[`首批异常与版本差异`](../../results/20261020-cnf-contention-uplink/incomplete-batch-diagnostic.json)、
+[`软件环境`](../../results/20261020-cnf-contention-uplink/environment.json)。
 Windows/VM1 各 145 项单测中 144 通过、1 项条件 Helm 集成测试跳过，新增 16 项 C2 单测；
-[`20 类损坏拒绝`](../results/20261020-cnf-contention-uplink/audit-negative-checks.json) 包含方向、服务端接收缺失、实际负载不足、接收端串行、入口绕行、错误端口分类、伪造 RTT、配置/身份及恢复等，原正式数据哈希不变。
+[`20 类损坏拒绝`](../../results/20261020-cnf-contention-uplink/audit-negative-checks.json) 包含方向、服务端接收缺失、实际负载不足、接收端串行、入口绕行、错误端口分类、伪造 RTT、配置/身份及恢复等，原正式数据哈希不变。
 原 v1 小批用归档审计器在 Windows 复核，与 VM1 结果一致；原 C1 历史原始数据亦复审通过。
 后续进入 D 明确需求及可满足边界；当前能力仅为这些独立方向受控流的带宽/调度，不是同时双向竞争、身份 ACL、自主识别、原生 5G QoS 或稳定低时延保障。
 
@@ -1178,8 +1180,8 @@ Windows/VM1 各 145 项单测中 144 通过、1 项条件 Helm 集成测试跳�
 
 #### D1 实现与接口边界
 
-[`requirements-contract.json`](../infra/cnfs/requirements-contract.json) 固定 `cnf-requirements-v1`，由
-[`cnf-requirements.py`](../scripts/cnf-requirements.py) 校验和解释。这是自定义版本化 JSON 合同，不声称支持完整 JSON Schema。
+[`requirements-contract.json`](../../infra/cnfs/requirements-contract.json) 固定 `cnf-requirements-v1`，由
+[`cnf-requirements.py`](../../scripts/cnf-requirements.py) 校验和解释。这是自定义版本化 JSON 合同，不声称支持完整 JSON Schema。
 输入为请求标识、业务描述、用户/会话、应用上下文事实及显式目标；可附端口、协议和观测值，但这些提示不参与类别及需求数值推导。
 本轮仅在本地离线运行，未连接集群、下发策略或新增容器；将来的 Agent 可消费相同结构化输出。
 
@@ -1226,23 +1228,23 @@ Windows/VM1 各 145 项单测中 144 通过、1 项条件 Helm 集成测试跳�
 | `negation-without-comma` | 不是视频会议而是文件归档 | 后台传输 | 未知 |
 | `unseen-game` | 多人在线对战，及时操作角色 | 实时交互 | 未知 |
 
-证据入口：[`汇总元数据`](../results/20261020-cnf-requirements/metadata.json)、
-[`最终报告`](../results/20261020-cnf-requirements/evaluation-03/report.json)、
-[`逐样例输出与差异`](../results/20261020-cnf-requirements/evaluation-03/predictions.jsonl)、
-[`复现核对`](../results/20261020-cnf-requirements/verification-03.json)、
-[`测试输出`](../results/20261020-cnf-requirements/tests-windows-final.txt)。早期两次评估及旧核对文件按历史保留，不作为最终结果索引。
-[`演示请求`](../results/20261020-cnf-requirements/demo-request.json) 与
-[`结构化输出`](../results/20261020-cnf-requirements/demo-requirements.json) 展示显式下行 4/8 Mbps 的持续媒体请求及其来源，不产生网络动作。
+证据入口：[`汇总元数据`](../../results/20261020-cnf-requirements/metadata.json)、
+[`最终报告`](../../results/20261020-cnf-requirements/evaluation-03/report.json)、
+[`逐样例输出与差异`](../../results/20261020-cnf-requirements/evaluation-03/predictions.jsonl)、
+[`复现核对`](../../results/20261020-cnf-requirements/verification-03.json)、
+[`测试输出`](../../results/20261020-cnf-requirements/tests-windows-final.txt)。早期两次评估及旧核对文件按历史保留，不作为最终结果索引。
+[`演示请求`](../../results/20261020-cnf-requirements/demo-request.json) 与
+[`结构化输出`](../../results/20261020-cnf-requirements/demo-requirements.json) 展示显式下行 4/8 Mbps 的持续媒体请求及其来源，不产生网络动作。
 
 #### D2 人工标注、数据冻结与独立验证
 
-[`人工审核清单`](../results/20261020-cnf-requirements/label-review.json) 隐去规则预测和草案标签，提供业务描述、上下文、原始结构化输入及三类定义，36 条均为未审核；类别和目标字段分别留有审核位置，空目标审核表表示尚未审核。
+[`人工审核清单`](../../results/20261020-cnf-requirements/label-review.json) 隐去规则预测和草案标签，提供业务描述、上下文、原始结构化输入及三类定义，36 条均为未审核；类别和目标字段分别留有审核位置，空目标审核表表示尚未审核。
 审核类别与目标应以业务任务为依据，不能从端口或当前后端反推答案；现有清单只做合成样例审核。独立真实业务数据用于增强后续研究结论，当前工程可先用明确标记的合成场景推进。
 之后固定标签、按业务/场景划分数据，评估规则基线，再比较模型收益；覆盖未知、否定、混合业务、缺失/冲突、相同流量不同期限及资源冲突。
 分别报告分类、参数提取、拒判及误判后果。真实资源浪费和需求违约须待 E/执行闭环用实测评价，不能用本轮代理指标代替。
-阶段状态统一见 [总路线](03-research-roadmap.md#r2-当前阶段顺序)；D1 开发完成不构成 D 整体、E 或 Agent 验收。
+阶段状态统一见 [总路线](../03-research-roadmap.md#r2-当前阶段顺序)；D1 开发完成不构成 D 整体、E 或 Agent 验收。
 
-2026-10-20 新增 [`review-cnf-requirements.py`](../scripts/review-cnf-requirements.py)，实现 `prepare`、`render`、`audit`、`evaluate`。
+2026-10-20 新增 [`review-cnf-requirements.py`](../../scripts/review-cnf-requirements.py)，实现 `prepare`、`render`、`audit`、`evaluate`。
 D2 初版审核流程保留在 `review-01`，当时识别规则和 D1 九份输入哈希未变。后续用户授权 Agent 校验六条新增候选并继续，规则升级为 v2，修复前后分别归档；两次开发都未接触集群。
 
 | 环节 | 已实现的行为及边界 |
@@ -1259,7 +1261,7 @@ D2 初版审核流程保留在 `review-01`，当时识别规则和 D1 九份输�
 人工身份、数据来源及盲标过程均为声明，哈希只能检验冻结后的完整性，不能认证声明或证明真实独立性。
 场景族应按业务任务定义，不能靠改名绕过检查。开发组与留出组的门槛、样本规模和研究验收指标仍需按研究问题明确；先收集 3—6 个真实需求只能作为试采集。
 
-[`本地类别审核表`](../results/20261020-cnf-requirements-d2/review-01/review.html) 可在本地浏览器打开，无外部依赖、不上传数据。
+[`本地类别审核表`](../../results/20261020-cnf-requirements-d2/review-01/review.html) 可在本地浏览器打开，无外部依赖、不上传数据。
 选择类别并填写理由和审核者后，导出 `review.json`，由审核者保存到同一审核包目录，再运行完整性检查。
 表单只处理类别；带宽、时延、期限等目标保持原状态。数值审核在对应 JSON 的 `targetReview` 中填写，不能因完成类别审核自动算作数值已审核。
 旧 D1 清单保留作历史入口，后续使用 v2 审核包，避免把旧清单的空字段当作确认的未知值。
@@ -1267,13 +1269,13 @@ D2 初版审核流程保留在 `review-01`，当时识别规则和 D1 九份输�
 本轮检查：新增 35 项 D2 测试，全套 208 项中 207 通过、1 项条件 Helm 测试跳过；覆盖冻结篡改、集合泄漏、伪造原文、非人工声明、未审标签拒绝评分、来源分层、归档命令重放及表单嵌入转义。
 表单另经 JavaScript 语法与 6 项临时 DOM 模拟检查，未完成浏览器视觉预览；测试中的人工声明均为临时工程夹具，不作为人审证据保存。
 
-当前 [`准备度检查`](../results/20261020-cnf-requirements-d2/readiness-01.json) 为：36 条合成开发样例完整性通过，类别审核 0、目标审核 0、真实需求 0，`evaluationReady:false`；未生成正式识别分数。
-[`复现核对`](../results/20261020-cnf-requirements-d2/verification.json) 确认归档检查可重放，未审核集合尝试评分被拒绝且不创建评估目录。
-其余证据见 [`汇总元数据`](../results/20261020-cnf-requirements-d2/metadata.json)、[`测试结果`](../results/20261020-cnf-requirements-d2/tests-windows.txt)、[`表单检查`](../results/20261020-cnf-requirements-d2/form-check.json)。
+当前 [`准备度检查`](../../results/20261020-cnf-requirements-d2/readiness-01.json) 为：36 条合成开发样例完整性通过，类别审核 0、目标审核 0、真实需求 0，`evaluationReady:false`；未生成正式识别分数。
+[`复现核对`](../../results/20261020-cnf-requirements-d2/verification.json) 确认归档检查可重放，未审核集合尝试评分被拒绝且不创建评估目录。
+其余证据见 [`汇总元数据`](../../results/20261020-cnf-requirements-d2/metadata.json)、[`测试结果`](../../results/20261020-cnf-requirements-d2/tests-windows.txt)、[`表单检查`](../../results/20261020-cnf-requirements-d2/form-check.json)。
 
 上述 `review-01` 是初版人工审核准备度记录，不表示后续合成开发必须等待真实平台或另一位人工审核者。
-真实需求采集入口 [`collection-intake.json`](../results/20261020-cnf-requirements-d2/collection-intake.json) 仍为空，不计作真实数据；当前使用下述 Agent 合成自校验路径。
-格式及命令见 [脚本说明](../scripts/README.md#d2-人工标注与冻结评估)。真实流量执行、资源浪费与 SLA 违约需待 E 的实网闭环验证。
+真实需求采集入口 [`collection-intake.json`](../../results/20261020-cnf-requirements-d2/collection-intake.json) 仍为空，不计作真实数据；当前使用下述 Agent 合成自校验路径。
+格式及命令见 [脚本说明](../../scripts/README.md#d2-人工标注与冻结评估)。真实流量执行、资源浪费与 SLA 违约需待 E 的实网闭环验证。
 
 ##### 六条候选场景的自校验与规则 v2
 
@@ -1281,9 +1283,9 @@ D2 初版审核流程保留在 `review-01`，当时识别规则和 D1 九份输�
 标注必须声明 `reviewerKind:agent`、`independentOfPredictions:false`，不能使用人工审核表冒充人工，不能进入真实留出集。
 默认 `human` 模式及旧归档保持原有校验要求，独立验证与当前开发检查分别记录。
 
-[`原始六条描述`](../results/20261020-cnf-requirements-d2/synthetic-pilot/collection.json) 按对话中实际展示的措辞保存，
-[`语义参考`](../results/20261020-cnf-requirements-d2/synthetic-pilot/reference-labels.json) 在运行预测前另行冻结；未知目标显式保留，未补造 SLA、优先级或身份。
-逐字段来源、时间换算及缺失项见 [`数据校验`](../results/20261020-cnf-requirements-d2/synthetic-pilot/data-audit.json)。六条内部没有互相矛盾的数值，但都不构成完整可执行需求：
+[`原始六条描述`](../../results/20261020-cnf-requirements-d2/synthetic-pilot/collection.json) 按对话中实际展示的措辞保存，
+[`语义参考`](../../results/20261020-cnf-requirements-d2/synthetic-pilot/reference-labels.json) 在运行预测前另行冻结；未知目标显式保留，未补造 SLA、优先级或身份。
+逐字段来源、时间换算及缺失项见 [`数据校验`](../../results/20261020-cnf-requirements-d2/synthetic-pilot/data-audit.json)。六条内部没有互相矛盾的数值，但都不构成完整可执行需求：
 
 | 场景 | 自校验类别 | 明确目标与边界 |
 |---|---|---|
@@ -1310,12 +1312,12 @@ D2 初版审核流程保留在 `review-01`，当时识别规则和 D1 九份输�
 
 六条已用于规则修复，上述结果只能称为暴露开发样例的回归一致性；标签由 Agent 自校验，人工标签仍为 0，不能当作独立识别准确率。
 D1 旧版 30/36 和六条挑战失败仍按原始归档保存；新代码的 33/36 不覆盖历史记录。
-修复前后报告、源码、参考与样本均归档可重放：[`前测`](../results/20261020-cnf-requirements-d2/synthetic-pilot/evaluation-before/report.json)、
-[`后测`](../results/20261020-cnf-requirements-d2/synthetic-pilot/evaluation-after/report.json)、
-[`旧集回归`](../results/20261020-cnf-requirements-d2/synthetic-pilot/d1-regression-v2/report.json)、
-[`核对结果`](../results/20261020-cnf-requirements-d2/synthetic-pilot/verification.json)、
-[`测试输出`](../results/20261020-cnf-requirements-d2/synthetic-pilot/tests-windows.txt)、
-[`当前汇总`](../results/20261020-cnf-requirements-d2/synthetic-pilot/metadata.json)。
+修复前后报告、源码、参考与样本均归档可重放：[`前测`](../../results/20261020-cnf-requirements-d2/synthetic-pilot/evaluation-before/report.json)、
+[`后测`](../../results/20261020-cnf-requirements-d2/synthetic-pilot/evaluation-after/report.json)、
+[`旧集回归`](../../results/20261020-cnf-requirements-d2/synthetic-pilot/d1-regression-v2/report.json)、
+[`核对结果`](../../results/20261020-cnf-requirements-d2/synthetic-pilot/verification.json)、
+[`测试输出`](../../results/20261020-cnf-requirements-d2/synthetic-pilot/tests-windows.txt)、
+[`当前汇总`](../../results/20261020-cnf-requirements-d2/synthetic-pilot/metadata.json)。
 
 当前不需要用户为这六条合成样例补造参数，也不需要另搭真实平台。
 后续 E 应使用另外声明的显式实验配置验证规划、拒绝和联合准入，保留这些不完整请求作为澄清/拆分用例；不能将缺失字段静默补齐后冒充原始需求。
@@ -1323,8 +1325,8 @@ D1 旧版 30/36 和六条挑战失败仍按原始归档保存；新代码的 33/
 
 ### E1 离线规划器与 Agent 工具接口
 
-首版代码 [`cnf-planner.py`](../scripts/cnf-planner.py) 采用 Python 标准库，工具合同为
-[`cnf-planner-tools-v1`](../infra/cnfs/planner-contract.json)。以显式结构化输入验证规划器，识别器与后续 Agent 通过相同字段合同接入；本轮不访问集群、不调用大模型。
+首版代码 [`cnf-planner.py`](../../scripts/cnf-planner.py) 采用 Python 标准库，工具合同为
+[`cnf-planner-tools-v1`](../../infra/cnfs/planner-contract.json)。以显式结构化输入验证规划器，识别器与后续 Agent 通过相同字段合同接入；本轮不访问集群、不调用大模型。
 
 | 接口 | 首版实际行为 |
 |---|---|
@@ -1371,30 +1373,30 @@ D1 旧版 30/36 和六条挑战失败仍按原始归档保存；新代码的 33/
 校验器重新检查约束和规范化描述，即使修改者重算哈希，错误队列、身份、命名空间或测量目标仍拒绝。
 校验和规划共享字段/目录及约束检查函数，不应把这称为独立数学证明。实际执行仍需新鲜现场、并发预留/锁与执行前再次校验。
 
-[`演示需求`](../results/20261020-cnf-planner/demo-requests.json) 和 [`状态声明`](../results/20261020-cnf-planner/demo-state-source.json) 是额外明确编写的工程夹具，
-没有补写六条原始 D 需求；[`最终计划`](../results/20261020-cnf-planner/demo-final/plan.json)、
-[`离线校验`](../results/20261020-cnf-planner/demo-final/validation.json) 与
-[`执行能力返回`](../results/20261020-cnf-planner/demo-final/execution-unsupported.json) 展示完整调用边界。
+[`演示需求`](../../results/20261020-cnf-planner/demo-requests.json) 和 [`状态声明`](../../results/20261020-cnf-planner/demo-state-source.json) 是额外明确编写的工程夹具，
+没有补写六条原始 D 需求；[`最终计划`](../../results/20261020-cnf-planner/demo-final/plan.json)、
+[`离线校验`](../../results/20261020-cnf-planner/demo-final/validation.json) 与
+[`执行能力返回`](../../results/20261020-cnf-planner/demo-final/execution-unsupported.json) 展示完整调用边界。
 演示采用明确的历史模拟时钟，不能据此声称当前会话存在或当前容量可用。
 
-[`28 条工程场景`](../infra/cnfs/planner-fixtures.json) 的参考状态在调用外指定：上下行的等额、保障/优先级角色交换共 10 条生成并通过离线校验，另 18 条按预期拒绝或要求澄清。
-[`10 类对抗检查`](../results/20261020-cnf-planner/negative-checks-final.json) 含重算哈希后的队列、用户、动作、恢复、测量目标和超额需求，全部拒绝。
-[`D→E 检查`](../results/20261020-cnf-planner/incomplete-d-bridge-final.json) 将六条原始不完整输出明确分为三个测试对，全部因缺失信息拒绝，未从编号猜测用户或补齐参数。
+[`28 条工程场景`](../../infra/cnfs/planner-fixtures.json) 的参考状态在调用外指定：上下行的等额、保障/优先级角色交换共 10 条生成并通过离线校验，另 18 条按预期拒绝或要求澄清。
+[`10 类对抗检查`](../../results/20261020-cnf-planner/negative-checks-final.json) 含重算哈希后的队列、用户、动作、恢复、测量目标和超额需求，全部拒绝。
+[`D→E 检查`](../../results/20261020-cnf-planner/incomplete-d-bridge-final.json) 将六条原始不完整输出明确分为三个测试对，全部因缺失信息拒绝，未从编号猜测用户或补齐参数。
 新增 36 项 E 测试；全套 254 项中 253 通过、1 项条件 Helm 集成测试跳过。
 
-最终证据：[`报告`](../results/20261020-cnf-planner/evaluation-02/report.json)、
-[`逐场景计划与原因`](../results/20261020-cnf-planner/evaluation-02/cases.json)、
-[`最终复现核对`](../results/20261020-cnf-planner/verification-final.json)、
-[`测试输出`](../results/20261020-cnf-planner/tests-windows-final.txt)、
-[`汇总`](../results/20261020-cnf-planner/metadata.json)。归档 14 份源码/配置/参考输入，最终报告、场景及目录可重放一致；首轮材料仍按历史保留。
+最终证据：[`报告`](../../results/20261020-cnf-planner/evaluation-02/report.json)、
+[`逐场景计划与原因`](../../results/20261020-cnf-planner/evaluation-02/cases.json)、
+[`最终复现核对`](../../results/20261020-cnf-planner/verification-final.json)、
+[`测试输出`](../../results/20261020-cnf-planner/tests-windows-final.txt)、
+[`汇总`](../../results/20261020-cnf-planner/metadata.json)。归档 14 份源码/配置/参考输入，最终报告、场景及目录可重放一致；首轮材料仍按历史保留。
 
 E1 离线入口保持原边界；连接现场的独立 E2 适配器见下节。E1 离线检查不等于 E 完整闭环、Agent 或新的网络 QoS 验收；路线状态统一在总路线维护。
 
 ### E2 受控现场与单模式执行闭环
 
-适用 R2.S4，合同 [`cnf-planner-live-v1`](../infra/cnfs/planner-live-contract.json)，实现为
-[`cnf-planner-live.py`](../scripts/cnf-planner-live.py)，离线证据审计为
-[`audit-cnf-planner-live.py`](../scripts/audit-cnf-planner-live.py)。执行器在 VM1 运行，通过现有 queue 容器中的 `tc` 配置瓶颈，没有新部署控制器或替换 5GC。
+适用 R2.S4，合同 [`cnf-planner-live-v1`](../../infra/cnfs/planner-live-contract.json)，实现为
+[`cnf-planner-live.py`](../../scripts/cnf-planner-live.py)，离线证据审计为
+[`audit-cnf-planner-live.py`](../../scripts/audit-cnf-planner-live.py)。执行器在 VM1 运行，通过现有 queue 容器中的 `tc` 配置瓶颈，没有新部署控制器或替换 5GC。
 E1 原接口仍是离线计算；E2 将其声明投影作为计算输入，再在外层绑定真实观测、请求、代码/配置版本、执行对象及时间，未把 E1 的离线状态标成现场已验证。
 
 **输入与范围。** 仅支持既有 C1 双 UE 下行 `none→equal→none`。明确实验请求为两人各最低 4、最高 8 Mbps、普通优先级，UDP 30 秒、接收端稳态均值；不是从业务类别推断的默认 SLA。
@@ -1413,17 +1415,17 @@ E1 原接口仍是离线计算；E2 将其声明投影作为计算输入，再�
 强制杀进程、断电、Pod 替换或未知队列漂移不在自动恢复保证内，恢复失败须保留失败状态。
 
 **2026-10-20 实机与复算结果。** 原始材料集中在
-[`results/20261020-cnf-planner-live/`](../results/20261020-cnf-planner-live/)，摘要为 [`metadata.json`](../results/20261020-cnf-planner-live/metadata.json)。
+[`results/20261020-cnf-planner-live/`](../../results/20261020-cnf-planner-live)，摘要为 [`metadata.json`](../../results/20261020-cnf-planner-live/metadata.json)。
 
 | 检查 | 结果与证据 |
 |---|---|
-| 只读预检、重复观测、锁冲突 | 严格检查通过；两次指纹相同，复查约 2.577 秒；第二执行者被拒绝，见 [`预检`](../results/20261020-cnf-planner-live/e2-inspect-01/stability.json) |
-| 初版正常闭环 | [`e2-run-01`](../results/20261020-cnf-planner-live/e2-run-01/summary.json) 通过并恢复；后续收紧异常进程清理，不覆盖其归档源码 |
-| 最终版本正常闭环 | [`e2-run-02`](../results/20261020-cnf-planner-live/e2-run-02/summary.json)：UE1/UE2 接收稳态均值 **4.827285 / 4.826778 Mbps**，各满足 4–8 Mbps；有效并发重叠下界 **29.000078 秒** |
+| 只读预检、重复观测、锁冲突 | 严格检查通过；两次指纹相同，复查约 2.577 秒；第二执行者被拒绝，见 [`预检`](../../results/20261020-cnf-planner-live/e2-inspect-01/stability.json) |
+| 初版正常闭环 | [`e2-run-01`](../../results/20261020-cnf-planner-live/e2-run-01/summary.json) 通过并恢复；后续收紧异常进程清理，不覆盖其归档源码 |
+| 最终版本正常闭环 | [`e2-run-02`](../../results/20261020-cnf-planner-live/e2-run-02/summary.json)：UE1/UE2 接收稳态均值 **4.827285 / 4.826778 Mbps**，各满足 4–8 Mbps；有效并发重叠下界 **29.000078 秒** |
 | 观测而非 SLA | UDP 稳态丢包 **43.01% / 43.03%**，分类探针 RTT p95 **4.12 / 4.64 ms**；过载下两人的带宽目标通过，不接受低丢包或业务时延保障 |
 | 原状恢复与严格复查 | 两轮均恢复 `noqueue`，C2 IFB/入口无遗留、原生 QoS 开关保持 0；26 个 Pod UID/容器标识不变、重启 0；会话及资源指纹一致 |
-| 跨机器原始审计 | 每轮 91 项执行输入哈希；最终执行源码/合同与正式归档一致，仅 `scripts/README.md` 在实测后补充使用说明，差异登记于汇总；VM1 与 Windows 重算完全相同，见 [`正式审计`](../results/20261020-cnf-planner-live/e2-run-02/audit-windows.json) 和 [`传输校验`](../results/20261020-cnf-planner-live/evidence-transfer.json) |
-| 拒绝与恢复边界 | 新增 19 项 E2 测试：过期/漂移、重算哈希后的非法动作、锁要求、写入/测量失败恢复和恢复失败记录；全套 **272 通过、1 项条件跳过**。另有 [`11 类损坏证据`](../results/20261020-cnf-planner-live/negative-audit-checks.json) 全拒绝及 [`GNU 进程匹配模拟检查`](../results/20261020-cnf-planner-live/cleanup-matcher-test.json) 通过 |
+| 跨机器原始审计 | 每轮 91 项执行输入哈希；最终执行源码/合同与正式归档一致，仅 `scripts/README.md` 在实测后补充使用说明，差异登记于汇总；VM1 与 Windows 重算完全相同，见 [`正式审计`](../../results/20261020-cnf-planner-live/e2-run-02/audit-windows.json) 和 [`传输校验`](../../results/20261020-cnf-planner-live/evidence-transfer.json) |
+| 拒绝与恢复边界 | 新增 19 项 E2 测试：过期/漂移、重算哈希后的非法动作、锁要求、写入/测量失败恢复和恢复失败记录；全套 **272 通过、1 项条件跳过**。另有 [`11 类损坏证据`](../../results/20261020-cnf-planner-live/negative-audit-checks.json) 全拒绝及 [`GNU 进程匹配模拟检查`](../../results/20261020-cnf-planner-live/cleanup-matcher-test.json) 通过 |
 
 稳态沿用 C1 的 5–25 秒候选范围，只纳入完整的接收端区间；本轮各 19 个约一秒的有效区间，实际累计约 19 秒。速率以接收字节重算，没有把发送速率或 iperf3 末尾可能包含发送字节的字段当作收到的吞吐。
 离线审计使用归档源码/配置、原始流量和队列数据，并在记录的历史校验时刻重放；不会用当前时间将旧计划重新授权。实时入口不提供模拟时钟参数。
@@ -1433,38 +1435,38 @@ E1 原接口仍是离线计算；E2 将其声明投影作为计算输入，再�
 
 #### E2 的现场异常验收与恢复
 
-2026-10-21 在原 E2 范围内增加 [`exercise-cnf-planner-live.py`](../scripts/exercise-cnf-planner-live.py) 与
-[`audit-cnf-planner-live-faults.py`](../scripts/audit-cnf-planner-live-faults.py)。故障入口属于专用验收工具，不向后续 Agent 暴露。
+2026-10-21 在原 E2 范围内增加 [`exercise-cnf-planner-live.py`](../../scripts/exercise-cnf-planner-live.py) 与
+[`audit-cnf-planner-live-faults.py`](../../scripts/audit-cnf-planner-live-faults.py)。故障入口属于专用验收工具，不向后续 Agent 暴露。
 原执行器同步补齐：透传具体拒绝原因、测量进程失败时尽早停止其余本轮进程、逐项保存清理结果，以及普通失败恢复后的严格收尾。
 单项清理错误不会阻止其他进程的清理尝试；原执行错误单独保留，恢复或最终复查失败不能伪装为成功。
 
-原始证据为 [`results/20261021-cnf-planner-live/faults-01/`](../results/20261021-cnf-planner-live/faults-01/)，
-范围和汇总见 [`metadata.json`](../results/20261021-cnf-planner-live/metadata.json)。五个批次使用同一恢复后现场指纹：
+原始证据为 [`results/20261021-cnf-planner-live/faults-01/`](../../results/20261021-cnf-planner-live/faults-01)，
+范围和汇总见 [`metadata.json`](../../results/20261021-cnf-planner-live/metadata.json)。五个批次使用同一恢复后现场指纹：
 
 | 场景 | 真实触发与验收结果 |
 |---|---|
-| [`expired-plan`](../results/20261021-cnf-planner-live/faults-01/expired-plan/acceptance.json) | 保持真实时钟，等待 30 秒计划期限过去；拒绝为 `expired_plan`，没有队列写入或测量进程，严格收尾通过 |
-| [`queue-drift`](../results/20261021-cnf-planner-live/faults-01/queue-drift/acceptance.json) | 单独的夹具注入者在规划后安装已知 equal 队列；执行器拒绝为 `live_state_drift`，未写入、未删除注入者配置。注入者确认队列仍存在后自行清理，严格收尾通过 |
-| [`partial-write`](../results/20261021-cnf-planner-live/faults-01/partial-write/acceptance.json) | 注入的两条重复 root 命令中，第一条真实生效、第二条真实报错；保留 `tc_apply_failed`，恢复器识别并撤销已知 root 半成品，严格收尾通过 |
-| [`measurement-interrupted`](../results/20261021-cnf-planner-live/faults-01/measurement-interrupted/acceptance.json) | 核对实际 PID 与带本轮唯一标记的完整命令后，向 UE1 接收进程发送 TERM；产生真实 `acquisition_failed`，其余本轮进程清理和 equal 队列撤销通过，严格收尾通过 |
-| [`normal-control`](../results/20261021-cnf-planner-live/faults-01/normal-control/summary.json) | 最后再做正常 UDP 下行：UE1/UE2 接收稳态均值 **4.823747 / 4.824253 Mbps**，满足各 4–8 Mbps；有效并发重叠下界 **29.000053 秒**，恢复与严格复查通过 |
+| [`expired-plan`](../../results/20261021-cnf-planner-live/faults-01/expired-plan/acceptance.json) | 保持真实时钟，等待 30 秒计划期限过去；拒绝为 `expired_plan`，没有队列写入或测量进程，严格收尾通过 |
+| [`queue-drift`](../../results/20261021-cnf-planner-live/faults-01/queue-drift/acceptance.json) | 单独的夹具注入者在规划后安装已知 equal 队列；执行器拒绝为 `live_state_drift`，未写入、未删除注入者配置。注入者确认队列仍存在后自行清理，严格收尾通过 |
+| [`partial-write`](../../results/20261021-cnf-planner-live/faults-01/partial-write/acceptance.json) | 注入的两条重复 root 命令中，第一条真实生效、第二条真实报错；保留 `tc_apply_failed`，恢复器识别并撤销已知 root 半成品，严格收尾通过 |
+| [`measurement-interrupted`](../../results/20261021-cnf-planner-live/faults-01/measurement-interrupted/acceptance.json) | 核对实际 PID 与带本轮唯一标记的完整命令后，向 UE1 接收进程发送 TERM；产生真实 `acquisition_failed`，其余本轮进程清理和 equal 队列撤销通过，严格收尾通过 |
+| [`normal-control`](../../results/20261021-cnf-planner-live/faults-01/normal-control/summary.json) | 最后再做正常 UDP 下行：UE1/UE2 接收稳态均值 **4.823747 / 4.824253 Mbps**，满足各 4–8 Mbps；有效并发重叠下界 **29.000053 秒**，恢复与严格复查通过 |
 
 四个异常运行均保留 `outcome=failed`；测试工具另以 `passed_expected_failure` 表示错误类型和收尾符合预期，不能把它解释为失败请求被成功执行。
 队列变化的注入与清理由同一测试夹具持锁完成，夹具写入与适配器写入分别归档；该受控测试不模拟全局互斥，也不证明任意外部操作者的队列都能自动清理。
 部分写入只测 root 已添加而后续重复添加失败；接收进程中断只测普通 TERM，不覆盖任意半成品、执行器强杀、网络分区、Pod 替换或断电。
 
-每批次归档 93 项输入；[`VM1 审计`](../results/20261021-cnf-planner-live/faults-01/audit-vm1.json) 和
-[`Windows 复算`](../results/20261021-cnf-planner-live/faults-01/audit-windows.json) 对源码哈希、计划历史时刻、原生 TC 输出、被中断进程、清理记录及最终快照的结果一致。
-新增 8 项回归测试，全套 **280 通过、1 项条件跳过**；另有 [`11 类损坏证据检查`](../results/20261021-cnf-planner-live/negative-audit-checks.json) 全部拒绝，涵盖隐藏失败、伪造过期、错误进程、清理失败和残留进程等。旧 E2 正式证据仍可按原归档源码重放。
+每批次归档 93 项输入；[`VM1 审计`](../../results/20261021-cnf-planner-live/faults-01/audit-vm1.json) 和
+[`Windows 复算`](../../results/20261021-cnf-planner-live/faults-01/audit-windows.json) 对源码哈希、计划历史时刻、原生 TC 输出、被中断进程、清理记录及最终快照的结果一致。
+新增 8 项回归测试，全套 **280 通过、1 项条件跳过**；另有 [`11 类损坏证据检查`](../../results/20261021-cnf-planner-live/negative-audit-checks.json) 全部拒绝，涵盖隐藏失败、伪造过期、错误进程、清理失败和残留进程等。旧 E2 正式证据仍可按原归档源码重放。
 
 本轮正式起点后 26 个 Pod UID/容器标识不变、重启为 0，初末会话和配置指纹一致，C2 入口保持清理、原生 UPF QoS 保持关闭。
-预检曾发现两个 UE 的既有隧道故障，恢复后才开始上述批次；失败预检与恢复证据保留，详情统一见 [PS-010](../problem%20solve.md#ps-010ue-保留会话与-ip但旧-rrc-上下文导致业务不通)。这不构成跨日或长期稳定性验收。
+预检曾发现两个 UE 的既有隧道故障，恢复后才开始上述批次；失败预检与恢复证据保留，详情统一见 [PS-010](../问题排查.md#ps-010ue-保留会话与-ip但旧-rrc-上下文导致业务不通)。这不构成跨日或长期稳定性验收。
 该阶段后续的完整请求接入与策略选择见下节；E2 的原固定入口和异常证据继续保留。
 
 ### E3 完整请求与受控策略选择
 
-适用 R2.S4，合同为 [`cnf-planner-policy-v1`](../infra/cnfs/planner-policy-contract.json)，入口
-[`cnf-planner-policy.py`](../scripts/cnf-planner-policy.py)。它接收调用者提供的完整 `cnf-planner-requests-v1` 两用户请求，
+适用 R2.S4，合同为 [`cnf-planner-policy-v1`](../../infra/cnfs/planner-policy-contract.json)，入口
+[`cnf-planner-policy.py`](../../scripts/cnf-planner-policy.py)。它接收调用者提供的完整 `cnf-planner-requests-v1` 两用户请求，
 不从编号猜身份、不把旧会话替换成当前会话、不补最低/最高速率或优先级。
 `inspect_state` 返回实际 SUPI 与会话指纹；调用者把明确目标和这些标识写入请求，之后所有计划、执行与测量均绑定该原始请求。
 六条原始 D 请求的缺失信息继续保持未知，没有通过本轮新接口绕过拒绝。
@@ -1478,15 +1480,15 @@ E2 保留固定等额入口。共享采集和恢复辅助函数增加显式模�
 E2/E3 使用同一个 VM1 执行锁；写入前复查、原 Pod UID 限制、普通失败清理、最终严格基线及拒绝边界保持。
 同一执行后端不重复应用已执行请求，下一次使用新运行和新观测。锁仍不排斥其他管理工具，不承诺执行器强杀、断电或任意部分配置的恢复。
 
-`inspect/plan/validate/run` 提供 JSON/CLI/Python 接口，命令示例见 [脚本说明](../scripts/README.md#e3-完整请求与白名单策略选择)。
+`inspect/plan/validate/run` 提供 JSON/CLI/Python 接口，命令示例见 [脚本说明](../../scripts/README.md#e3-完整请求与白名单策略选择)。
 可以给 `run` 同时提供已绑定的状态、计划和同一请求；也可以只提供完整请求，由同一持锁工作流重新观察并规划。
 前者不会续期或改写旧计划，后者也不会改写请求内的用户/会话标识。`planned` 只表示生成计划，`needs_clarification/rejected` 表示未下发；不能按退出码或 Pod Ready 推断已执行成功。
 
-**2026-10-21 实机验收。** [`evaluate-cnf-planner-policy.py`](../scripts/evaluate-cnf-planner-policy.py) 在预测前固定八个工程场景及预期。
+**2026-10-21 实机验收。** [`evaluate-cnf-planner-policy.py`](../../scripts/evaluate-cnf-planner-policy.py) 在预测前固定八个工程场景及预期。
 开始时读取实际 SUPI/会话并显式构造这些实验请求，之后每组重新查询现场并核对原标识；该构造器不属于生产补参接口。
 原始请求、哈希、计划、TC、接收端 JSON 和收尾快照均在
-[`results/20261021-cnf-planner-policy/evaluation-01/`](../results/20261021-cnf-planner-policy/evaluation-01/)，汇总为
-[`metadata.json`](../results/20261021-cnf-planner-policy/metadata.json)。
+[`results/20261021-cnf-planner-policy/evaluation-01/`](../../results/20261021-cnf-planner-policy/evaluation-01)，汇总为
+[`metadata.json`](../../results/20261021-cnf-planner-policy/metadata.json)。
 
 | 原始完整目标或拒绝条件 | 选择与接收端实测 Mbps（UE1 / UE2） |
 |---|---|
@@ -1505,21 +1507,21 @@ E2/E3 使用同一个 VM1 执行锁；写入前复查、原 Pod UID 限制、普
 最后旧 E2 固定入口正常回归约 **4.827282 / 4.826779 Mbps**，证明原入口继续可用。
 
 本轮未恢复或重建任何 UE；全部九个运行的初末现场指纹一致，26 个 Pod UID/容器标识不变、重启为 0，队列已撤销，C2 入口与原生 QoS 关闭状态保持。
-98 项执行输入归档，使用 [`audit-cnf-planner-policy.py`](../scripts/audit-cnf-planner-policy.py) 在 VM1 和 Windows 重算，见
-[`原始审计`](../results/20261021-cnf-planner-policy/evaluation-01/audit-windows.json)。审计按记录的历史时刻重放原请求与选择，不重新授权过期计划。
-新增 20 项测试，全套 **300 通过、1 项条件跳过**；[`11 类损坏证据检查`](../results/20261021-cnf-planner-policy/negative-audit-checks.json) 全部拒绝，包含重算哈希后的选择语义、错误执行模式、请求变化、残留清理错误及源码篡改。旧 E2 异常证据仍可重放。
+98 项执行输入归档，使用 [`audit-cnf-planner-policy.py`](../../scripts/audit-cnf-planner-policy.py) 在 VM1 和 Windows 重算，见
+[`原始审计`](../../results/20261021-cnf-planner-policy/evaluation-01/audit-windows.json)。审计按记录的历史时刻重放原请求与选择，不重新授权过期计划。
+新增 20 项测试，全套 **300 通过、1 项条件跳过**；[`11 类损坏证据检查`](../../results/20261021-cnf-planner-policy/negative-audit-checks.json) 全部拒绝，包含重算哈希后的选择语义、错误执行模式、请求变化、残留清理错误及源码篡改。旧 E2 异常证据仍可重放。
 
 本结果是有限场景的工程验收，端口仍由专用夹具显式绑定，不证明自主流量识别、身份强制隔离、自然语言理解、原生 PCF/QFI/5QI 控制、时延/丢包 SLA、上行适配或动态 CNF 部署。
 已具备在这三个已验证模式上接入 Agent 原型的工具基础；原型仍需实现缺失信息澄清、受限工具协调、真实反馈解释和相同执行工具下的对照评价，D 泛化与完整 S4 不因此算作完成。
 
 ### Agent 接入与最终交付
 
-Agent 开发已独立到 [Agent 开发文档](agent-development.md)，应用代码目录为
-[`services/cnf_agent/`](../services/cnf_agent/)。目标、技术选型、提示词、记忆、工具适配、反馈和开发验收在该文档维护。
+Agent 开发已独立到 [Agent 开发文档](../agent-development.md)，应用代码目录为
+[`services/cnf_agent/`](../../services/cnf_agent)。目标、技术选型、提示词、记忆、工具适配、反馈和开发验收在该文档维护。
 本模块继续维护底层 CNF 实验、E1/E2/E3 工具及原始证据；规划/校验/执行边界见上方对应章节。
-阶段状态仍以[总路线](03-research-roadmap.md#r2-当前阶段顺序)为准。F3a 已通过固定 worker 薄适配 E3：本地提取目标，现场绑定会话，复用原规划/锁/事务/测量/恢复，未改写底层 E3 合同或执行器。三模式实际调用与离线审计见 [F3a 证据](agent-development.md#8-f3a-受控实网工具接入)，应用运行说明只在 Agent 模块维护。
+阶段状态仍以[总路线](../03-research-roadmap.md#r2-当前阶段顺序)为准。F3a 已通过固定 worker 薄适配 E3：本地提取目标，现场绑定会话，复用原规划/锁/事务/测量/恢复，未改写底层 E3 合同或执行器。三模式实际调用与离线审计见 [F3a 证据](../agent-development.md#8-f3a-受控实网工具接入)，应用运行说明只在 Agent 模块维护。
 
-**接口完善与 Agent 开发按任务并行，不先安排全面底座优化。** E3 三模式仅作为 F3a 工具接入，需求驱动的组合编排在 F3b 单独验收；其应用工作流见 [Agent 开发顺序](agent-development.md#5-开发顺序与验收)。本模块承担以下待实现工作：
+**接口完善与 Agent 开发按任务并行，不先安排全面底座优化。** E3 三模式仅作为 F3a 工具接入，需求驱动的组合编排在 F3b 单独验收；其应用工作流见 [Agent 开发顺序](../agent-development.md#5-开发顺序与验收)。本模块承担以下待实现工作：
 
 - 能力目录：明确网络功能与测试终点，记录镜像、资源、接口、依赖、允许节点、当前状态、参数范围、测量/恢复方法及能力版本。Envoy 可承担多项逻辑功能，iperf3 后端是测试终点，tc 当前依附端点；不声称五个独立 CNF 已建成。
 - 组合合同与规划：需求给出业务/用户对象、明确流匹配依据、中心/边缘目的地约束和带宽目标；规划器检查依赖、参数范围、现场绑定及能力，生成后端映射与带宽控制的配置差异。先操作既有实例，不开放任意 YAML 或未验收目标。
@@ -1527,11 +1529,11 @@ Agent 开发已独立到 [Agent 开发文档](agent-development.md)，应用代�
 
 上述工作按任务逐项验收。E3 的 UDP 端点绕过 Envoy，不能以其通过证明 TCP 代理路径上的动态组合生效；历史联合检查是固定配置，也不能代替新接口验收。首个组合限定服务接入与带宽上限，最低带宽、时延和丢包要求按能力另行准入；不得把端点限速描述为通用转发 QoS CNF 或原生 5G QoS。
 
-2026-11-02：已按 [F3b/F4 首版实验规格](agent-development.md#9-首版组合编排与反馈实验规格)实现并验证独立业务服务进程、入口/会话关联、目的地与限速的独立配置；第一轮 20 次、第二轮持续流正式 10 次测量通过。新合同支持 10 Mbps 共享根和同连接内一次 class change；对照存在应用下界未达与收尾失败，不能登记为稳定最低带宽保障。NAT/代理后的源 IP 不作为用户唯一标识；新合同未扩展旧 E3 的协议、执行点、TTL 或权限。[对照、故障恢复与修复边界](agent-development.md#96-对照故障修复与交付边界)集中维护在 Agent 模块，本模块维护部署与能力接口。
+2026-11-02：已按 [F3b/F4 首版实验规格](../agent-development.md#9-首版组合编排与反馈实验规格)实现并验证独立业务服务进程、入口/会话关联、目的地与限速的独立配置；第一轮 20 次、第二轮持续流正式 10 次测量通过。新合同支持 10 Mbps 共享根和同连接内一次 class change；对照存在应用下界未达与收尾失败，不能登记为稳定最低带宽保障。NAT/代理后的源 IP 不作为用户唯一标识；新合同未扩展旧 E3 的协议、执行点、TTL 或权限。[对照、故障恢复与修复边界](../agent-development.md#96-对照故障修复与交付边界)集中维护在 Agent 模块，本模块维护部署与能力接口。
 
 #### TCP 组合夹具与执行合同
 
-命名空间 `cnf-agent-compose`，版本与参数范围见 [`compose-experiment.json`](../infra/cnfs/compose-experiment.json)，生成/核对资产见 [`cnf-compose-fixture.py`](../scripts/cnf-compose-fixture.py)。该夹具保留原 `cnf-lab` 与既有 E3 端点，运行时先取得相同独占锁；模型不指定端口、IP 或 SUPI。
+命名空间 `cnf-agent-compose`，版本与参数范围见 [`compose-experiment.json`](../../infra/cnfs/compose-experiment.json)，生成/核对资产见 [`cnf-compose-fixture.py`](../../scripts/cnf-compose-fixture.py)。该夹具保留原 `cnf-lab` 与既有 E3 端点，运行时先取得相同独占锁；模型不指定端口、IP 或 SUPI。
 
 | 组件 | 放置、接口与依赖 | 资源与控制边界 |
 |---|---|---|
@@ -1539,17 +1541,17 @@ Agent 开发已独立到 [Agent 开发文档](agent-development.md)，应用代�
 | queue 辅助容器 | 与 Envoy 同 Pod 网络空间，`eth0` 下行出口；按两个入口的 TCP 源端口分类，避免使用 NAT 后用户地址 | 请求 50m/32Mi，限制 200m/64Mi；仅此容器持 `NET_ADMIN`；F3b 100 Mbps 根下逐业务限速，F4 10 Mbps 共享根及一次在线 class change 已实测；不承诺稳定应用保底 |
 | 四个 iperf3 后端 | 每 UE 各有 core/edge 独立进程，core 在 VM1、edge 在 VM3；仅代理可访问 TCP 5201 | 每实例请求 100m/64Mi、限制 500m/256Mi，使用既有锁定测试镜像；是合成流终点，不是真实视频/下载服务 |
 
-各 Pod 的 Ready、UID、容器 ID、重启数、镜像、节点、Service 端点及配置哈希均纳入观测。函数级接口为 `inspect` → `preview` → `execute` → `result`；工作线程在 VM1 完成写入、并发发流、接收窗口/代理/后端/队列核对、恢复及原严格基线复查，调用方中断后只查询原编号。原始接收 JSON、实际队列命令、日志、恢复和不可变代码包可经 [`archive-cnf-compose.py`](../scripts/archive-cnf-compose.py) 导出，再用 [`audit-cnf-compose.py`](../scripts/audit-cnf-compose.py) 离线复核。
+各 Pod 的 Ready、UID、容器 ID、重启数、镜像、节点、Service 端点及配置哈希均纳入观测。函数级接口为 `inspect` → `preview` → `execute` → `result`；工作线程在 VM1 完成写入、并发发流、接收窗口/代理/后端/队列核对、恢复及原严格基线复查，调用方中断后只查询原编号。原始接收 JSON、实际队列命令、日志、恢复和不可变代码包可经 [`archive-cnf-compose.py`](../../scripts/archive-cnf-compose.py) 导出，再用 [`audit-cnf-compose.py`](../../scripts/audit-cnf-compose.py) 离线复核。
 
 F4 使用独立的 `online_start`、`online_observe`、`online_preview`、`online_update` 合同：持续 150 秒、事件后最多一次更新，要求显式下载让步授权、操作/会话/观测绑定、新鲜度与存活时限。它没有修改旧 E3，也不支持任意目的地在线迁移、任意外部队列接管或原生 5G QoS。其实际验收结果以 Agent 模块为准。
 
 #### F0 首版 Agent 技术方案（历史设计入口）
 
-本节保留历史链接入口；设计内容已整理至 [Agent 开发文档](agent-development.md#2-技术选型)，后续不在此重复扩写。
+本节保留历史链接入口；设计内容已整理至 [Agent 开发文档](../agent-development.md#2-技术选型)，后续不在此重复扩写。
 
 ## 实施路线与产出
 
-阶段顺序和状态统一维护在 [R2 阶段表](03-research-roadmap.md#r2-当前阶段顺序)，本模块只记录具体产出与技术证据：
+阶段顺序和状态统一维护在 [R2 阶段表](../03-research-roadmap.md#r2-当前阶段顺序)，本模块只记录具体产出与技术证据：
 
 | 适用阶段 | 本模块维护的内容 | 主要产出 |
 |---|---|---|
@@ -1557,9 +1559,9 @@ F4 使用独立的 `online_start`、`online_observe`、`online_preview`、`onlin
 | R2.S2 | 手工链路、分类、引导及 QoS 效果验证 | 受控配置、端到端证据 |
 | R2.S3 | 版本固定、部署/恢复脚本及重复测量 | 可重复数据与结果汇总 |
 | R2.S4 | 受控方案生成、执行与校验 | 规则、校验器和测试 |
-| R2.S5 | 仅保留底层工具的接入边界；应用设计见 [Agent 文档](agent-development.md) | Agent 开发与对照实验在独立模块维护 |
+| R2.S5 | 仅保留底层工具的接入边界；应用设计见 [Agent 文档](../agent-development.md) | Agent 开发与对照实验在独立模块维护 |
 
-后续 CNF 配置和部署资产放入 `infra/cnfs/`，实验脚本放入 `scripts/`，原始材料放入 `results/<日期>-cnf-service-chain-<实验名>/`。Agent 应用代码集中在 `services/cnf_agent/`，运行证据按 Agent 文档归档。故障细节仍写入 [problem solve.md](../problem%20solve.md)。
+后续 CNF 配置和部署资产放入 `infra/cnfs/`，实验脚本放入 `scripts/`，原始材料放入 `results/<日期>-cnf-service-chain-<实验名>/`。Agent 应用代码集中在 `services/cnf_agent/`，运行证据按 Agent 文档归档。故障细节仍写入 [问题排查](../问题排查.md)。
 
 实验元数据或已有汇总记录注明路线/阶段（例如 `R2.S2`）、配置版本和证据路径。后续纠偏不移动或覆盖已有结果；在新路线中说明哪些结论可继承，以及适用条件。
 

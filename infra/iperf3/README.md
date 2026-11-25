@@ -1,6 +1,8 @@
-# 受控测试端点配置
+# 受控测试端点配置（历史安装与按需复用）
 
-VM1 运行 `free5gc-iperf3.service`，固定监听 `192.168.244.128:5201`。服务使用 systemd 动态非特权用户，设置开机自启与失败重启。UDP 数据测试的接收 socket 由后续测试请求创建，配置阶段仅应观察到 TCP 5201 监听。
+> 以下为 R1 安装与镜像复建步骤。2026-11-19 已停止并取消 VM1 测速服务自启；当前仅在测试窗口显式启用，状态以现场检查为准。原清理证据见[实施方案](../../docs/实施方案.md#旧外部-qos-退役与运行清理)。
+
+当时 VM1 运行 `free5gc-iperf3.service`，固定监听 `192.168.244.128:5201`。服务使用 systemd 动态非特权用户，设置开机自启与失败重启。UDP 数据测试的接收 socket 由后续测试请求创建，配置阶段仅应观察到 TCP 5201 监听。
 
 在 VM1 安装（只安装、启动，不发起性能测试）：
 
@@ -45,6 +47,6 @@ export KUBECONFIG=/home/lhm/.kube/config
 kubectl exec -n free5gc deploy/ueransim-ue -- iperf3 --version
 ```
 
-Values 使用 `pullPolicy: Never`。VM3 重装或镜像被清理后，需要先重新导入本地镜像；不向 Docker Hub 发布。当前实际构建记录与配置状态见 [配置记录](../../docs/09-controlled-data-endpoint-setup.md)。
+Values 使用 `pullPolicy: Never`。VM3 重装或镜像被清理后，需要先重新导入本地镜像；不向 Docker Hub 发布。当前实际构建记录与配置状态见 [配置记录](../../docs/history/数据面端点安装.md)。
 
 性能测试留待下一阶段：应绑定当前 UE 的 `uesimtun0` 地址，确认路由经过 UPF，再采集 RTT、吞吐、抖动和丢包。服务与控制面共用 VM1，测量时需同时记录资源负载。

@@ -1,6 +1,8 @@
-# k3s + Helm 单节点 5GC 业务基线
+# 单节点 Helm 基线（R1 历史）
 
-> 记录日期：2026-10-06。与 [Compose 基线](01-5gc-single-upf-baseline.md) 分开；以下均为本次实际验证结果。
+> 历史材料：正文中的“当前”“下一步”和命令均指当时实验。原验证结果与失败证据保留；当前开发依据见[实施方案](../实施方案.md)，阶段状态见[研究路线](../03-research-roadmap.md)。
+
+> 记录日期：2026-10-06。与 [Compose 基线](Compose单机基线.md) 分开；以下均为本次实际验证结果。
 
 ## 结论与范围
 
@@ -35,16 +37,16 @@
 | 业务验收 | gNB/AMF NG Setup、UE 鉴权与注册、`PSI[1]` 会话、TUN `10.60.0.1`，绑定 TUN ping `1.1.1.1` 为 3/3 成功 |
 | 结束资源 | 根分区约 30 GiB 可用；内存约 5.1 GiB available |
 
-完整步骤、证据和镜像导入注意事项见 [第二台 VM 从零重建记录](06-clean-vm-rebuild.md)。第一台 VM 保留为可用对照环境，运行中的服务未被重启或更改。
+完整步骤、证据和镜像导入注意事项见 [第二台 VM 从零重建记录](空白虚拟机重建.md)。第一台 VM 保留为可用对照环境，运行中的服务未被重启或更改。
 
 ## 配置与实际修正
 
-- 本地受控 Values：[free5gc-single-upf-values.yaml](../infra/free5gc-single-upf-values.yaml)、[ueransim-single-node-values.yaml](../infra/ueransim-single-node-values.yaml)。
-- 本地临时Chart工作副本：`tmp/free5gc-helm-v4.2.2/charts/`；VM Chart：`/home/lhm/free5gc-lab/helm-v4.2.2/charts/`。正式基线采用[版本化补丁](../infra/patches/free5gc-helm-v4.2.2-single-upf.patch)重建，不提交临时上游副本。
+- 本地受控 Values：[free5gc-single-upf-values.yaml](../../infra/free5gc-single-upf-values.yaml)、[ueransim-single-node-values.yaml](../../infra/ueransim-single-node-values.yaml)。
+- 本地临时Chart工作副本：`tmp/free5gc-helm-v4.2.2/charts/`；VM Chart：`/home/lhm/free5gc-lab/helm-v4.2.2/charts/`。正式基线采用[版本化补丁](../../infra/patches/free5gc-helm-v4.2.2-single-upf.patch)重建，不提交临时上游副本。
 - 上游 Chart 只设 `global.userPlaneArchitecture=single` 时，UPF 变为单实例，但 SMF 子 Chart 的非 Multus 配置仍指向 ULCL 三 UPF。已用 Values 覆盖 SMF 拓扑为 `gNB1 → UPF`，并修改 SMF wrapper 只解析单 UPF Service；保留 SMF 镜像 `v4.2.2`。
 - k3s kubelet 已放行 UPF 所需的 `net.ipv4.ip_forward` sysctl；`gtp5g` 已加载。该配置需在空白 VM 复现清单中进一步固化。
 - UERANSIM gNB 原 `wait-amf` initContainer 拉取 `towards5gs/sctp_test:latest` 超时。Chart 增加 `gnb.waitForAmf` 开关，本次因 AMF 已 Ready 而关闭；之后用 gNB 日志直接验证 SCTP/NG Setup，不能把“跳过检查”当成检查通过。
-- 测试订阅来自 [UE1 样例](../infra/free5gc-test-subscriber-ue1.json)，仅用于实验；它与 UERANSIM Chart 默认 UE 的 IMSI、K、OPC、S-NSSAI 和 DNN 对应。通过 WebUI API 创建，HTTP 201。实际系统应限制 WebUI 访问并修改默认管理密码。
+- 测试订阅来自 [UE1 样例](../../infra/free5gc-test-subscriber-ue1.json)，仅用于实验；它与 UERANSIM Chart 默认 UE 的 IMSI、K、OPC、S-NSSAI 和 DNN 对应。通过 WebUI API 创建，HTTP 201。实际系统应限制 WebUI 访问并修改默认管理密码。
 
 ## 本次验收证据
 
@@ -81,4 +83,4 @@ kubectl -n free5gc exec deploy/ueransim-ue -- ping -I uesimtun0 -c 3 -W 4 1.1.1.
 
 ## 下一步
 
-单节点空白 VM 重建和第一台重启恢复均已验证，Chart 修补也已整理为版本化补丁并完成正向/反向检查。三节点 Flannel 单网络基线及固定 Profile 重部署已完成，见[三节点模块](07-three-node-topology-and-acceptance.md)；Multus 与真实 core/edge 拓扑仍待验证。`scripts/`中的空白 VM 初始化脚本尚未在空白 VM 完整运行，不能据此宣称自动化部署已经验证。
+单节点空白 VM 重建和第一台重启恢复均已验证，Chart 修补也已整理为版本化补丁并完成正向/反向检查。三节点 Flannel 单网络基线及固定 Profile 重部署已完成，见[三节点模块](../环境与观测台.md)；Multus 与真实 core/edge 拓扑仍待验证。`scripts/`中的空白 VM 初始化脚本尚未在空白 VM 完整运行，不能据此宣称自动化部署已经验证。

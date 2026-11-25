@@ -1,4 +1,20 @@
-# free5GC Helm 补丁
+# UPF 与 Helm 补丁索引
+
+## 当前原生 OAI UPF 补丁
+
+| 补丁 | 职责 |
+|---|---|
+| [oai-upf-testbed-generic-xdp.patch](oai-upf-testbed-generic-xdp.patch) | 单 CNI 试验床的 XDP 与转发适配 |
+| [oai-upf-pfcp-qos-interop.patch](oai-upf-pfcp-qos-interop.patch) | PFCP QoS 互通修正 |
+| [oai-upf-bounded-native-qos-link.patch](oai-upf-bounded-native-qos-link.patch) | 有界共享容量与原生带宽预留调度 |
+| [oai-upf-native-flow-queue.patch](oai-upf-native-flow-queue.patch) | 原生叶队列与支持布局的内层流哈希 |
+
+固定 OAI 源码、构建输入、运行镜像与验证边界见[实施方案](../../docs/实施方案.md#原生-qos-常驻开发底座2026-11-20)。这些是本地补丁，不宣称原版上游已具备全部已测能力。
+
+## 历史 free5GC Helm 与 go-upf 补丁
+
+以下保留原 Chart／go-upf 的构建和修复记录，不作为当前原生 UPF 的部署指令。
+
 
 本目录保存项目相对于上游 Chart 的最小修改。补丁基线固定为：
 

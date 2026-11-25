@@ -11,8 +11,7 @@ import re
 from urllib.request import build_opener, ProxyHandler
 from uuid import uuid4
 
-from .functional_contracts import (FunctionCatalog, FunctionalObservation, FunctionalProposal,
-    FunctionalReply, FunctionalSession, FunctionalValidation, FunctionalDeploymentPreview,
+from .functional_contracts import (FunctionCatalog, FunctionalObservation, FunctionalReply, FunctionalSession, FunctionalValidation, FunctionalDeploymentPreview,
     FunctionInstancePreview, ServicePreview)
 from .live_requirements import belongs_to_user, bound_matches, user_clauses, UE_MENTION
 from .readonly import NoRedirect, numeric_sources_valid

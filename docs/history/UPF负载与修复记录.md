@@ -1,4 +1,6 @@
-# 受控数据面测试与 UPF 负载稳定性
+# UPF 负载与修复记录（R1 历史）
+
+> 历史材料：正文中的“当前”“下一步”和命令均指当时实验。原验证结果与失败证据保留；当前开发依据见[实施方案](../实施方案.md)，阶段状态见[研究路线](../03-research-roadmap.md)。
 
 > 2026-10-08。RTT 和低速限流诊断已完成；UPF 空指针补丁已部署并通过回归测试。高负载复测因 SMF 重启中止，业务已恢复；暂不继续追查，完整吞吐基线仍未完成。
 
@@ -43,9 +45,9 @@
 
 ## 数据与阶段结论
 
-- [原始批次](../results/20261008-core-upf/)：RTT 文本、命令、CSV、资源与部署快照、汇总及内核 OOM 证据。该批次被人工终止，metadata 未包含结束时间；summary 是停止后补算，不是重新跑测试。
-- [恢复后短探测](../results/20261008-udp-short-diagnostic/)：独立参数、UDP JSON 和汇总。
-- [采集脚本](../scripts/measure-controlled-data-plane.py)：支持 `--modes` 分项运行，首个失败后停止。
+- [原始批次](../../results/20261008-core-upf)：RTT 文本、命令、CSV、资源与部署快照、汇总及内核 OOM 证据。该批次被人工终止，metadata 未包含结束时间；summary 是停止后补算，不是重新跑测试。
+- [恢复后短探测](../../results/20261008-udp-short-diagnostic)：独立参数、UDP JSON 和汇总。
+- [采集脚本](../../scripts/measure-controlled-data-plane.py)：支持 `--modes` 分项运行，首个失败后停止。
 
 以下“下一步”为当时的排查计划，后续已执行限速诊断、实时取证与 UPF 最小修复，详见本文后续章节。当前结论是：已确认并修复 UPF 空指针；修复后一次高负载复测由 SMF OOM 中止，未证明高负载稳定。该限制现已归档，完整吞吐、长时间稳定性及 core/edge 放置对照保持待验证；项目主线转向 NF 目录与确定性规划。
 
@@ -93,7 +95,7 @@ TCP 实际发送端速率约 5.028/10.026/20.022 Mbps，三档发送与接收字
 - [观察] 较低 TCP 负载期间仍出现 URR quota/ChargingInfo 告警，但内存未失控；告警本身不能证明 OOM 根因。
 - [历史计划，后续已执行] 保留限速与保护机制，短时逐级提高负载以定位触发区间，并核对 TCP 统计窗口；后续取证、修复与最终归档结论见本文后文。
 
-本轮证据统一保存在 [负载诊断数据](../results/20261008-upf-load-stability/)：
+本轮证据统一保存在 [负载诊断数据](../../results/20261008-upf-load-stability)：
 `metadata.json`、`rounds.json`、`upf-cgroup.jsonl`、`summary.json`、各档 iperf3 JSON、
 `extended-cooldown.txt` 和采集脚本 SHA256。没有新增独立测试说明文档。
 
@@ -130,8 +132,8 @@ TCP 实际发送端速率约 5.028/10.026/20.022 Mbps，三档发送与接收字
 结论：单次 50 Mbps 短测可完成，100 Mbps/30 秒条件下出现服务失效；尚不能认定精确
 速率阈值或根因。当时计划补齐首次退出前的实时 UPF 日志、退出状态和事件采集；该项随后已完成，见下一节。
 
-原始数据：[50M/10s](../results/20261008-tcp-50M-10s/)、[50M/30s](../results/20261008-tcp-50M-30s/)、
-[100M/10s](../results/20261008-tcp-100M-10s/)、[100M/30s 与恢复证据](../results/20261008-tcp-100M-30s/)。
+原始数据：[50M/10s](../../results/20261008-tcp-50M-10s)、[50M/30s](../../results/20261008-tcp-50M-30s)、
+[100M/10s](../../results/20261008-tcp-100M-10s)、[100M/30s 与恢复证据](../../results/20261008-tcp-100M-30s)。
 metadata 内保存本轮采集脚本 SHA256；未补测或替换失败数据。
 
 ## 2026-10-08：实时取证复现与源码核对
@@ -154,7 +156,7 @@ metadata 内保存本轮采集脚本 SHA256；未补测或替换失败数据。
 已停止 UE、重建 UPF Pod、重启 SMF 并重启 UE；UPF Ready、0 次重启，注册与 PDU Session
 成功，TUN Ping VM1 为 5/5，内存约 8 MiB，iperf3 服务 active。此为业务恢复，不是修复。
 
-证据：[本次独立目录](../results/20261008-tcp-100M-30s-live-repro/)，重点查看
+证据：[本次独立目录](../../results/20261008-tcp-100M-30s-live-repro)，重点查看
 `panic-excerpt.txt`、`first-exit-observation.json`、`summary.json`、`source-verification.txt`
 和 `recovery-health.txt`。完整实时日志约 34 MiB，保留但不进入 Git；复制归档已核对 SHA256
 `69126aaa42d301dde32b469d665d5e4896405ead92b04ad474dba872017dbaba`，
@@ -206,8 +208,8 @@ SMF 退出作为剩余限制记录，不展开新一轮 OOM、计费或内核排
 随后停 UE、重建补丁 UPF Pod、重启 SMF并重建 UE 会话。最终 UPF/SMF 均 Ready、0 重启，
 注册及 PDU Session 成功，TUN Ping VM1 为 5/5。当前 UPF IP 为 `10.42.1.21`，不是固定配置。
 
-证据：[构建、部署与恢复](../results/20261008-upf-nilfix/)、
-[独立负载复测](../results/20261008-tcp-100M-30s-nilfix/)。完整证据归档 SHA256 为
+证据：[构建、部署与恢复](../../results/20261008-upf-nilfix)、
+[独立负载复测](../../results/20261008-tcp-100M-30s-nilfix)。完整证据归档 SHA256 为
 `64c29bd8c6c6967269a0a6a8ed40572caef0e3ce06a1d47c15f7ca36125c9f8c`；
 大型实时日志默认不入 Git。补丁、Dockerfile、构建脚本和固定镜像 Values 保存于 `infra/`、`scripts/`。
 

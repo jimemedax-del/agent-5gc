@@ -7,7 +7,6 @@ stops the batch; a lost acknowledgement is never a reason to start again.
 import argparse
 from datetime import datetime, timezone
 import importlib.util
-import json
 from pathlib import Path
 import sys
 import time

@@ -10,9 +10,8 @@ from unittest.mock import patch
 from test_cnf_agent_compose import AT,observation
 from services.cnf_agent.feedback_workflow import feedback as q,FeedbackWorkflow,FeedbackTools
 from services.cnf_agent.feedback_baselines import FeedbackRules
-from services.cnf_agent.feedback_contracts import FeedbackSession,Diagnosis,DiagnosisReply
 from services.cnf_agent.memory import Memory
-from services.cnf_agent.schemas import Phase,Message,Source
+from services.cnf_agent.schemas import Phase,Message
 from services.cnf_agent.compose_requirements import assess
 from services.cnf_agent.feedback_view import diagnosis_evidence
 

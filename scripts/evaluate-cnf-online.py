@@ -3,7 +3,6 @@
 import argparse
 import copy
 import hashlib
-import importlib.util
 import json
 import shutil
 from pathlib import Path
@@ -83,7 +82,7 @@ def negative_probes(t,op,observation,requests,out,stats):
                 # Expire a genuine issued observation/plan, without falsifying timestamps.
                 remaining=(policy.instant(obs['expires_at'])-policy.now()).total_seconds()
                 if remaining>0:time.sleep(remaining+1)
-            response=call('online_update',{'operation_id':op,'requests':req,'observation':obs,'plan':plan})
+            call('online_update',{'operation_id':op,'requests':req,'observation':obs,'plan':plan})
         except Exception as error:
             rows.append({'case':name,'outcome':'rejected','error':str(error),'configuration_writes':0,
                 'attempted_at':policy.now().isoformat(),'requests':req,'observation':obs,'plan':plan})

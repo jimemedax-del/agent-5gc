@@ -32,6 +32,32 @@ def observation():
 
 
 class ComposeTests(unittest.TestCase):
+    def test_route_helper_has_no_queue_management_identity_or_privilege(self):
+        deployment=next(d for d in f.render() if d['kind']=='Deployment' and d['metadata']['name']==f.PROXY)
+        containers=deployment['spec']['template']['spec']['containers']
+        self.assertEqual({c['name'] for c in containers},{'envoy','route-manager'})
+        manager=next(c for c in containers if c['name']=='route-manager')
+        self.assertEqual(manager['securityContext']['runAsUser'],65532)
+        self.assertTrue(manager['securityContext']['runAsNonRoot'])
+        self.assertFalse(manager['securityContext']['capabilities'].get('add'))
+        self.assertEqual(manager['securityContext']['capabilities']['drop'],['ALL'])
+
+    def test_retired_rpc_cannot_start_a_job_or_touch_runtime(self):
+        from services.cnf_agent import compose_worker
+        for command,args in [('execute',{'mode':'compose'}),('online_start',{}),('online_preview',{}),
+                             ('online_update',{}),('feedback_start',{}),('feedback_test_start',{}),('feedback_submit',{})]:
+            with self.subTest(command=command),patch.object(compose_worker.jobs,'start') as start,patch.object(compose_worker,'runtime') as current:
+                with self.assertRaisesRegex(ValueError,'retired'):
+                    compose_worker.rpc({'command':command,'arguments':args})
+                start.assert_not_called();current.assert_not_called()
+
+    def test_retired_executor_rejects_before_creating_an_execution_directory(self):
+        with TemporaryDirectory() as folder:
+            target=Path(folder)/'uncreated'
+            with self.assertRaisesRegex(ValueError,'retired'):
+                r.run(target,[],{}, {},'unused')
+            self.assertFalse(target.exists())
+
     def test_core_snapshot_does_not_query_retired_experiment_namespaces(self):
         pod = {'metadata': {'name': 'ueransim-ue-current', 'uid': 'ue-current'},
                'spec': {'nodeName': 'ran-test'},

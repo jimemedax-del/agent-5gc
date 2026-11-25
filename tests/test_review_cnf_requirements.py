@@ -249,7 +249,7 @@ class ReviewRequirementsTests(unittest.TestCase):
         item = self.packet['items'][0]
         item['input']['description'] = '未见过的表达'
         annotate(item, category='interactive')
-        manifest = tool.read_json(self.folder / 'manifest.json')
+        tool.read_json(self.folder / 'manifest.json')
         report, _ = self.evaluate_refrozen_unit_packet()
         metrics = report['strata']['synthetic/development']
         self.assertEqual(metrics['knownAccuracyIncludingRefusals'], 0)
@@ -269,7 +269,7 @@ class ReviewRequirementsTests(unittest.TestCase):
         item = self.packet['items'][0]
         item['input']['description'] = '未见过的表达'
         annotate(item, decision='ambiguous', category=None)
-        manifest = tool.read_json(self.folder / 'manifest.json')
+        tool.read_json(self.folder / 'manifest.json')
         report, _ = self.evaluate_refrozen_unit_packet()
         metrics = report['strata']['synthetic/development']
         self.assertEqual(metrics['safeAbstentions'], 1)
@@ -310,7 +310,7 @@ class ReviewRequirementsTests(unittest.TestCase):
         second['origin'].update(kind='real_requirement', authorKind='human')
         second['input']['description'] = 'Unit-test-only distinct media consumption task'
         self.packet['items'].append(second)
-        manifest = tool.read_json(self.folder / 'manifest.json')
+        tool.read_json(self.folder / 'manifest.json')
         report, _ = self.evaluate_refrozen_unit_packet()
         self.assertEqual(set(report['strata']), {'synthetic/development', 'real_requirement/holdout'})
         self.assertNotIn('overall', report)
@@ -354,7 +354,7 @@ class ReviewRequirementsTests(unittest.TestCase):
                 ('max_bandwidth_mbps', 8, {'path': '/requested/max_bandwidth_mbps', 'value': 8})]:
             item['targetReview']['fields'][field].update(value=value, resolution='explicit', evidence=[evidence])
         tool.validate_labels(item, tool.baseline)
-        manifest = tool.read_json(self.folder / 'manifest.json')
+        tool.read_json(self.folder / 'manifest.json')
         report, _ = self.evaluate_refrozen_unit_packet()
         by_source = report['strata']['synthetic/development']['explicitTargetsByEvidence']
         self.assertEqual(by_source['text_only'], {'fields': 1, 'valueMatches': 1})

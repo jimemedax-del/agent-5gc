@@ -18,7 +18,7 @@ from services.cnf_agent.provider import ProviderCallError, ReplayProvider
 from services.cnf_agent.readonly import DashboardReader, FixtureReader, ReadOnlyWorkflow, numeric_sources_valid
 from services.cnf_agent.schemas import (
     Budget, Extraction, Interpretation, InterpretationReply, Message, ModelReply,
-    Phase, ReadFacts, ReadRequest, Requirement, Source,
+    Phase, ReadRequest, Requirement, Source,
 )
 from services.cnf_agent.trace import summary
 

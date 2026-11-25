@@ -1,7 +1,6 @@
 """Native QoS preparation must not promote observations to guarantee evidence."""
 import copy
 from datetime import datetime, timedelta, timezone
-import json
 import unittest
 
 from services.cnf_agent.native_qos import digest, marker_source, preflight, restore_comparison, validate_inventory, snapshot_evidence

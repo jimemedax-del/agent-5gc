@@ -282,7 +282,8 @@ def verify(profile, allow_tag_baseline=False):
     controllers = json.loads(run(['kubectl', '-n', ns, 'get', 'deployments,statefulsets', '-o', 'json']))['items']
     pods = json.loads(run(['kubectl', '-n', ns, 'get', 'pods', '-o', 'json']))['items']
     index, checks = image_index(profile), []
-    upf_controller = next(c for c in controllers if c['metadata']['name']==upf_runtime.UPF)
+    # Retain the early presence check before probing the registered UPF runtime.
+    next(c for c in controllers if c['metadata']['name']==upf_runtime.UPF)
     native = None
     observed_upf = upf_runtime.observe(lambda *a:run(['kubectl',*a]))
     if observed_upf['kind']=='oai-native':

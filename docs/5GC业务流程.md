@@ -1,6 +1,6 @@
 # 5GC 端到端业务流程：从注册到用户数据
 
-> 最后更新：2026-10-07
+> 背景资料，实验依据截至 2026-10-07。用于理解接入、会话与用户面；当前 UPF 配置见[实施方案](实施方案.md#原生-qos-常驻开发底座2026-11-20)。
 > 范围：当前 UERANSIM 经 3GPP gNB 接入 free5GC 的单 UPF 场景。
 
 ## 当前结论
@@ -101,4 +101,4 @@ UE ⇄ gNB ⇄ UPF ⇄ Internet
 
 ## 下一步
 
-当前已经结合 PFCP 日志和`gtp5g-tunnel`输出观察了 PDR、FAR、QER 的实际生成。这条业务链已作为固定验收标准，并已验证控制面、UPF 和 UERANSIM 分散到不同 Kubernetes 节点后仍能端到端工作，见[三节点模块](07-three-node-topology-and-acceptance.md)。
+当前已经结合 PFCP 日志和`gtp5g-tunnel`输出观察了 PDR、FAR、QER 的实际生成。这条业务链已作为固定验收标准，并已验证控制面、UPF 和 UERANSIM 分散到不同 Kubernetes 节点后仍能端到端工作，见[三节点模块](环境与观测台.md)。

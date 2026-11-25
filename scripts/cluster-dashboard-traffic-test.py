@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Bounded two-UE mixed TCP experiment; no deployment or policy mutations."""
 import argparse
-import datetime as dt
 import hashlib
 import json
 from pathlib import Path

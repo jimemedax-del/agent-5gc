@@ -1,4 +1,6 @@
-# free5GC 单 UPF 基线：环境、验证与复现
+# Compose 单机基线（R1 历史）
+
+> 历史材料：正文中的“当前”“下一步”和命令均指当时实验。原验证结果与失败证据保留；当前开发依据见[实施方案](../实施方案.md)，阶段状态见[研究路线](../03-research-roadmap.md)。
 
 > 最后更新：2026-10-07
 > 范围：Docker Compose 单机基线，不是 Kubernetes 或多节点最终实验环境。
@@ -119,8 +121,8 @@ docker exec upf /free5gc/gtp5g-tunnel list qer
 - [待验证] UE/会话的优雅释放方式，以及 UPF 旧规则的可靠清理策略。
 - [待验证] 现有 Compose 的全部扩展 NF 是否都能通过独立业务场景实际调用。
 
-默认切片`1-010203`的失败已在PS-002中定位为PCF策略数据不完整；补齐FlowRule与ChargingData后，`1-010203`和`1-112233`两条会话均已验证成功。空白VM上的k3s/Helm重建也已完成，见[重建记录](06-clean-vm-rebuild.md)。
+默认切片`1-010203`的失败已在PS-002中定位为PCF策略数据不完整；补齐FlowRule与ChargingData后，`1-010203`和`1-112233`两条会话均已验证成功。空白VM上的k3s/Helm重建也已完成，见[重建记录](空白虚拟机重建.md)。
 
 ## 下一步
 
-Compose 基线作为业务流程和故障排查对照保留；Kubernetes 单节点基线与三节点 Flannel 单网络基线均已完成，三节点结果见[三节点模块](07-three-node-topology-and-acceptance.md)。后续才引入 Multus、双网卡和可测量的 edge/core 路径差异。
+Compose 基线作为业务流程和故障排查对照保留；Kubernetes 单节点基线与三节点 Flannel 单网络基线均已完成，三节点结果见[三节点模块](../环境与观测台.md)。后续才引入 Multus、双网卡和可测量的 edge/core 路径差异。

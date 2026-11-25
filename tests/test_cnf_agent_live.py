@@ -13,12 +13,11 @@ from unittest.mock import patch, MagicMock
 
 from services.cnf_agent import live_worker
 from services.cnf_agent.live_contracts import OperationSnapshot, PolicyDemand, PolicyExtraction, PolicyReply
-from services.cnf_agent.live_requirements import assess
 from services.cnf_agent.live_tools import LiveTools, operation_result
 from services.cnf_agent.live_transport import SshTransport, TransportError, bundle
 from services.cnf_agent.live_workflow import LiveWorkflow
 from services.cnf_agent.memory import Memory
-from services.cnf_agent.schemas import Message, Phase, Source
+from services.cnf_agent.schemas import Phase, Source
 from services.cnf_agent.trace import summary
 
 

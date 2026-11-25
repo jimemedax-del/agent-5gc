@@ -1,6 +1,5 @@
 """Evidence-sensitive regression checks for the read-only observatory."""
 import copy
-import datetime as dt
 import json
 from pathlib import Path
 import tempfile

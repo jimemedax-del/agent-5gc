@@ -8,4 +8,9 @@ results/
 *.tar
 *.tar.gz
 __pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
 results/**/upf-live.txt

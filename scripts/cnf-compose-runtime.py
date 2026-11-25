@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Locked, evidence-producing composition transactions for the dedicated fixture."""
-import copy
+"""Locked routing/connectivity execution and legacy offline queue inspection.
+
+Proxy QoS writes are retired. Queue decoders and generators remain shared with
+historical audits; run() only changes routes and verifies a clean proxy queue.
+"""
 import importlib.util
 import json
-import math
 import re
 import subprocess
 import time
@@ -22,9 +24,9 @@ def save(folder,name,value):
 
 
 def tc(pod):
-    raw={'qdisc':f.queue(pod,'tc','-j','-s','qdisc','show','dev','eth0').stdout,
-         'class':f.queue(pod,'tc','-s','-d','class','show','dev','eth0').stdout,
-         'filter':f.queue(pod,'tc','-s','filter','show','dev','eth0').stdout}
+    raw={'qdisc':f.route_exec(pod,'tc','-j','-s','qdisc','show','dev','eth0').stdout,
+         'class':f.route_exec(pod,'tc','-s','-d','class','show','dev','eth0').stdout,
+         'filter':f.route_exec(pod,'tc','-s','filter','show','dev','eth0').stdout}
     return {**f.legacy.live.auditor.parse_tc_native(json.loads(raw['qdisc']),raw['class'],raw['filter']),'raw':raw}
 
 
@@ -90,13 +92,7 @@ def tc_commands(queues, *, update=False):
 
 
 def write_tc(pod,commands,folder):
-    runtime=f.core.upf_runtime.observe(lambda *a:m1.kube(*a).stdout)
-    need(runtime['legacyProxyQosAllowed'],'Legacy proxy QoS is disabled on the native UPF baseline; use the native policy backend')
-    save(folder,'tc-batch.txt','\n'.join(commands)+'\n')
-    args=['kubectl','-n',f.NS,'exec','-i',pod,'-c','queue','--','tc','-batch','-']
-    run=subprocess.run(args,input='\n'.join(commands)+'\n',capture_output=True,text=True,timeout=15)
-    save(folder,'command.json',{'args':args,'returncode':run.returncode,'stdout':run.stdout,'stderr':run.stderr})
-    need(run.returncode==0,'TC batch failed')
+    raise ValueError('Legacy proxy QoS has been retired; use the native policy backend. Historical generators/audits are offline evidence only.')
 
 
 def inspect(folder):
@@ -260,10 +256,11 @@ def measure(folder,observation,requests,operation_id, *, duration=30,tick=None):
 
 
 def run(folder,requests,observation,plan,operation_id, *, unshaped=False):
+    need(unshaped,'Legacy proxy QoS execution has been retired; only routing/connectivity execution remains')
     folder.mkdir(parents=True,exist_ok=False)
     save(folder,'inputs.json',{'requests':requests,'observation':observation,'plan':plan,'operation_id':operation_id,'unshaped_preflight':unshaped})
     summary={'outcome':'failed','restoration':'not_required','mutated':False,'strict_final':False,'plan_ref':plan['plan_ref'],'unshaped_preflight':unshaped}
-    pod=observation['fixture']['proxy_pod'];expected=None
+    pod=observation['fixture']['proxy_pod']
     with f.Backend() as guard:
         try:
             fast_check(observation,folder/'initial')
@@ -274,21 +271,17 @@ def run(folder,requests,observation,plan,operation_id, *, unshaped=False):
             summary['mutated']=True
             save(folder,'write-intent.json',{'plan_ref':plan['plan_ref'],'at':p.now().isoformat(),'destinations':destinations,'queues':plan['queues']})
             f.set_routes(pod,destinations,folder/'routing')
-            expected=None if unshaped else plan['queues']
             check_tc(tc(pod))
-            if expected is not None:
-                write_tc(pod,tc_commands(expected),folder/'apply')
-            actual=tc(pod);save(folder/'apply','tc.json',actual);check_tc(actual,expected)
+            actual=tc(pod);save(folder/'apply','tc.json',actual);check_tc(actual)
             raw,paths=measure(folder/'measurement',observation,requests,operation_id)
-            after=tc(pod);save(folder/'apply','tc-after-traffic.json',after);check_tc(after,expected)
-            if expected is not None:save(folder,'counter-growth.json',counter_growth(actual,after,raw))
+            after=tc(pod);save(folder/'apply','tc-after-traffic.json',after);check_tc(after)
             comparisons={}
             for r in requests:
-                value=receive_window(raw[r['user_slot']],5,25);cap=r['max_mbps']
+                value=receive_window(raw[r['user_slot']],5,25)
                 native=observation.get('protected',{}).get('upfRuntime',{}).get('kind')=='oai-native'
-                comparisons[r['user_slot']]={**value,'cap_mbps':None if unshaped else cap,
-                    'criterion':'connectivity_on_native_shared_link' if native and unshaped else 'legacy_receiver_target',
-                    'passed':value['received_bytes']>0 if native and unshaped else value['mbps']>=10 if unshaped else .8*cap<=value['mbps']<=1.15*cap}
+                comparisons[r['user_slot']]={**value,'cap_mbps':None,
+                    'criterion':'connectivity_on_native_shared_link' if native else 'legacy_receiver_target',
+                    'passed':value['received_bytes']>0 if native else value['mbps']>=10}
             save(folder,'verification.json',{'targets':comparisons,'paths':paths})
             need(all(v['passed'] for v in comparisons.values()),'Receiver target failed')
             summary.update(outcome='passed',targets=comparisons)
@@ -297,12 +290,9 @@ def run(folder,requests,observation,plan,operation_id, *, unshaped=False):
         finally:
             try:
                 if summary['mutated']:
-                    # Clear only a complete or known additive prefix from this write intent.
+                    # Routing owns no queue changes; foreign shaping must stop restoration.
                     actual=tc(pod);save(folder/'restore','tc-before.json',actual)
-                    if any(q['kind']=='htb' for q in actual['qdisc']):
-                        check_tc(actual,expected,partial=True)
-                        write_tc(pod,['qdisc del dev eth0 root handle 1:'],folder/'restore')
-                    else:check_tc(actual)
+                    check_tc(actual)
                     f.set_routes(pod,observation['routes'],folder/'restore-routing')
                     clean=tc(pod);check_tc(clean);save(folder/'restore','tc-after.json',clean)
                     need(f.routes(pod)==observation['routes'],'Route restoration failed')

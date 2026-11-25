@@ -53,48 +53,31 @@ def run_operation(operation_id):
 
 def rpc(request):
     command,args=request['command'],request['arguments']
+    if command in ('online_start','online_preview','online_update','feedback_start','feedback_test_start','feedback_submit') or (
+            command=='execute' and args.get('mode')!='unshaped_preflight'):
+        raise ValueError('Legacy proxy QoS RPC has been retired; use the native backend. Routing inspection, connectivity execution and historical receipts remain available.')
     if command=='result' and set(args)=={'operation_id'}:
         return jobs.query(args['operation_id'])
     if command=='execute' and set(args)=={'operation_id','requests','observation','plan','mode'}:
-        if args['mode'] not in ('compose','unshaped_preflight'):raise ValueError('Unsupported operation mode')
         payload={k:args[k] for k in ('requests','observation','plan','mode')}
         return jobs.start(args['operation_id'],payload,worker_path=__file__)
-    if command=='online_start' and set(args)=={'operation_id','requests','observation','plan','mode','grant'}:
-        if args['mode'] not in ('online','online_fault'):raise ValueError('Unsupported online mode')
-        return jobs.start(args['operation_id'],{k:v for k,v in args.items() if k!='operation_id'},worker_path=__file__)
-    if command in ('feedback_start','feedback_test_start'):
-        expected={'operation_id','requests','observation','plan','authorization'}
-        if command=='feedback_test_start':expected.add('test_fault')
-        if set(args)!=expected:raise ValueError('Unsupported feedback start arguments')
-        feedback=load('feedback_validation',ROOT/'scripts/cnf-feedback-runtime.py')
-        feedback.q.validate_goals(args['requests'])
-        feedback.need(args['authorization']==feedback.q.AUTHORIZATION,'Feedback authorization required')
-        if command=='feedback_test_start':
-            feedback.need(args['test_fault'] in ('none','owned_cap','missing_telemetry'),'Unsupported controlled fault')
-        return jobs.start(args['operation_id'],{'mode':'feedback',**{k:v for k,v in args.items() if k!='operation_id'}},worker_path=__file__)
-    if command in ('feedback_observe','feedback_submit'):
+    if command=='feedback_observe':
         feedback=load('feedback_rpc',ROOT/'scripts/cnf-feedback-runtime.py')
         folder=jobs.operation_path(args['operation_id'])
-        if command=='feedback_observe' and set(args)=={'operation_id'}:
+        if set(args)=={'operation_id'}:
             if not (folder/'feedback-state.json').exists():return {'status':'sampling'}
             return feedback.observe(folder)
-        if command=='feedback_submit' and set(args)=={'operation_id','decision','observation','plan'}:
-            return feedback.submit(folder,**args)
         raise ValueError('Unsupported feedback arguments')
-    if command in ('online_observe','online_update'):
+    if command=='online_observe':
         online=load('compose_online_rpc',ROOT/'scripts/cnf-compose-online.py')
         folder=jobs.operation_path(args['operation_id'])
-        if command=='online_observe' and set(args)=={'operation_id'}:return online.observe(folder)
-        if command=='online_update' and set(args)=={'operation_id','requests','observation','plan'}:
-            return online.submit(folder,**args)
+        if set(args)=={'operation_id'}:return online.observe(folder)
         raise ValueError('Unsupported online arguments')
     r=runtime()
     if command=='inspect' and not args:
         return r.inspect(WORK/'inspections'/uuid4().hex)
     if command=='preview' and set(args)=={'requests','observation'}:
         return r.p.plan(args['requests'],args['observation'])
-    if command=='online_preview' and set(args)=={'requests','observation'}:
-        return r.p.plan(args['requests'],args['observation'],shared=True)
     raise ValueError('Unsupported composition RPC')
 
 

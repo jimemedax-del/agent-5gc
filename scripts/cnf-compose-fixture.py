@@ -94,8 +94,8 @@ def render():
     envoy=pod['containers'][0]
     envoy['volumeMounts']=[{'name':'config','mountPath':'/etc/envoy','readOnly':True},{'name':'runtime','mountPath':'/runtime'},{'name':'scratch','mountPath':'/tmp'}]
     envoy['ports']=[{'name':slot,'containerPort':policy.spec()['ingress'][slot]['listenerPort'],'protocol':'TCP'} for slot in ('ue1','ue2')]
-    # Queue updates replace lds.json with a root-owned file. Initialization must
-    # replace that directory entry atomically when the Pod sandbox restarts.
+    # Always replace the directory entry atomically, including recovery from
+    # historical root-owned LDS files. Routing requires no network capability.
     initialize_routes = '\n'.join([
         'initial_routes=$(mktemp /runtime/initial-lds.XXXXXX)',
         'trap \'rm -f "$initial_routes"\' EXIT',
@@ -108,9 +108,10 @@ def render():
         'volumeMounts':[{'name':'config','mountPath':'/etc/envoy','readOnly':True},{'name':'runtime','mountPath':'/runtime'}],
         'securityContext':{'runAsUser':65532,'runAsNonRoot':True,'allowPrivilegeEscalation':False,'capabilities':{'drop':['ALL']}},
         'resources':{'requests':{'cpu':'10m','memory':'16Mi'},'limits':{'cpu':'100m','memory':'64Mi'}}}]
-    pod['containers'].append({'name':'queue','image':image,'imagePullPolicy':'Never','command':['sh','-ec','exec sleep infinity'],
+    body['strategy']={'type':'Recreate'}
+    pod['containers'].append({'name':'route-manager','image':image,'imagePullPolicy':'Never','command':['sh','-ec','exec sleep infinity'],
         'volumeMounts':[{'name':'runtime','mountPath':'/runtime'}],
-        'securityContext':{'runAsUser':0,'runAsNonRoot':False,'readOnlyRootFilesystem':True,'allowPrivilegeEscalation':False,'capabilities':{'drop':['ALL'],'add':['NET_ADMIN']}},
+        'securityContext':{'runAsUser':65532,'runAsNonRoot':True,'readOnlyRootFilesystem':True,'allowPrivilegeEscalation':False,'capabilities':{'drop':['ALL']}},
         'resources':{'requests':{'cpu':'50m','memory':'32Mi'},'limits':{'cpu':'200m','memory':'64Mi'}}})
     docs += [obj('ConfigMap',PROXY,{'envoy.yaml':yaml.safe_dump(bootstrap,sort_keys=False),'initial-lds.json':lds(policy.spec()['baselineDestinations'])}),
              obj('Deployment',PROXY,body),obj('Service',PROXY,{'type':'NodePort','externalTrafficPolicy':'Local','selector':{'app':PROXY},
@@ -161,6 +162,14 @@ def verify():
             need(p['containers'][0]['imageID'].endswith(m1.config()[1]['images']['backend']['image'].split('@')[1]),'Wrong backend digest')
     name,proxy=m1.one_pod(state,NS,PROXY)
     need(proxy['node']=='lhm-virtual-machine' and len(proxy['containers'])==2,'Wrong proxy placement/container set')
+    controller=next(o for o in actual if o['kind']=='Deployment' and o['metadata']['name']==PROXY)
+    containers=controller['spec']['template']['spec']['containers']
+    need({c['name'] for c in containers}=={'envoy','route-manager'},'Retired queue container remains')
+    manager=next(c for c in containers if c['name']=='route-manager')
+    security=manager['securityContext']
+    need(security['runAsUser']==65532 and security['runAsNonRoot'] is True and
+         not security.get('privileged',False) and not security['capabilities'].get('add') and
+         security['capabilities']['drop']==['ALL'],'Route manager has unexpected privileges')
     for container in proxy['containers']:
         image=m1.config()[1]['images']['envoy' if container['name']=='envoy' else 'backend']['image']
         need(container['imageID'].endswith(image.split('@')[1]),'Wrong proxy/queue image digest')
@@ -199,14 +208,14 @@ def deploy(folder):
         return fixture
 
 
-def queue(pod,*args,required=True):
-    return m1.kube('-n',NS,'exec',pod,'-c','queue','--',*args,required=required)
+def route_exec(pod,*args,required=True):
+    return m1.kube('-n',NS,'exec',pod,'-c','route-manager','--',*args,required=required)
 
 
 def admin(pod,path):
     need(path in ('/ready','/config_dump','/stats?format=json'),'Unsupported admin read')
     script='exec 3<>/dev/tcp/127.0.0.1/9901; printf "GET '+path+' HTTP/1.1\\r\\nHost: localhost\\r\\nConnection: close\\r\\n\\r\\n" >&3; cat <&3'
-    run=subprocess.run(['kubectl','-n',NS,'exec',pod,'-c','queue','--','bash','-ec',script],capture_output=True,timeout=15)
+    run=subprocess.run(['kubectl','-n',NS,'exec',pod,'-c','route-manager','--','bash','-ec',script],capture_output=True,timeout=15)
     need(run.returncode==0,'Envoy admin transport failed')
     class Reply:
         def makefile(self,*args,**kwargs):return io.BytesIO(run.stdout)
@@ -245,7 +254,7 @@ def set_routes(pod,destinations,folder,*,idle_timeout_seconds=60):
     folder.mkdir(parents=True,exist_ok=False)
     value=lds(destinations,policy.digest({'destinations':destinations,'idle_timeout_seconds':idle_timeout_seconds}),idle_timeout_seconds=idle_timeout_seconds)
     m1.save(folder,'lds.json',value)
-    command=['kubectl','-n',NS,'exec','-i',pod,'-c','queue','--','sh','-ec','cat > /runtime/lds.new; chmod 644 /runtime/lds.new; mv /runtime/lds.new /runtime/lds.json']
+    command=['kubectl','-n',NS,'exec','-i',pod,'-c','route-manager','--','sh','-ec','cat > /runtime/lds.new; chmod 644 /runtime/lds.new; mv /runtime/lds.new /runtime/lds.json']
     result=subprocess.run(command,input=value,text=True,capture_output=True,timeout=15)
     m1.save(folder,'command.json',{'args':command,'returncode':result.returncode,'stdout':result.stdout,'stderr':result.stderr})
     need(result.returncode==0,'LDS write failed')

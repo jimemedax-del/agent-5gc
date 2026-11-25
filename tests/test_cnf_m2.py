@@ -1,5 +1,4 @@
 """Reject completed traffic unless both routing and independent backend evidence agree."""
-import copy
 import importlib.util
 import json
 from pathlib import Path
