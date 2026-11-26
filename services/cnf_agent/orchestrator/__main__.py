@@ -27,6 +27,7 @@ from .contracts import (
     UserMessageRecord,
     make_ref,
 )
+from .live_runner import run_live_agent_chain
 from .perception import ClusterPerceptor, FixturePerceptor, main as perception_main
 from .planner import DeepSeekPlanner, RuleBaselinePlanner, plan_with_repair
 from .scheduler import DryRunFunctionAdapter, SshFunctionAdapter, execute_proposal, recover_operation
@@ -190,12 +191,34 @@ def _run_main(argv: list[str]) -> int:
     return 0
 
 
+def _live_run_main(argv: list[str]) -> int:
+    """真机实网闭环入口：真实感知 -> 真实模型规划校验 -> 共享锁真机下发与核验 -> 自动撤场 -> 归档证据。"""
+    parser = argparse.ArgumentParser(prog='python -m services.cnf_agent.orchestrator live-run')
+    parser.add_argument('--message', '-m', action='append', required=True, help='用户业务需求原话（可重复）')
+    parser.add_argument('--provider', choices=('rule', 'deepseek'), default='deepseek')
+    parser.add_argument('--config', type=Path, default=Path('.work/cnf-agent/deepseek.local.json'))
+    parser.add_argument('--evidence-dir', type=Path, default=Path('results/20261126-r3-agent-live-run'))
+    args = parser.parse_args(argv)
+
+    summary = run_live_agent_chain(
+        args.message,
+        provider_name=args.provider,
+        config_path=args.config,
+        auto_recover=True,
+        evidence_dir=args.evidence_dir,
+    )
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    return 0 if summary['passed'] else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] == 'plan':
         return _plan_main(argv[1:])
     if argv and argv[0] == 'run':
         return _run_main(argv[1:])
+    if argv and argv[0] == 'live-run':
+        return _live_run_main(argv[1:])
     return perception_main(argv)
 
 
