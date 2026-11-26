@@ -1,7 +1,7 @@
 # 项目理解笔记（mind-model）
 
-> 2026-10-21｜本次交流的简要回看。示意图描述逻辑路径；限速示例不代表现场当前启用。
-> 阶段状态以 [研究路线](docs/03-research-roadmap.md) 为准，技术证据见 [CNF 模块](docs/cnf-service-chain-orchestration.md)。
+> 历史回看：第 1–7 节记录于 2026-10-21（R2 早期）；第 8–10 节追加于 2026-11-26（R3 Agent 评估与后续演进思路）。
+> 正式阶段状态统一以 [研究路线](docs/03-research-roadmap.md) 为准，R3 实施边界见 [实施方案](docs/实施方案.md) 与 [接口约定](docs/接口约定.md)。
 
 ## 1. 先入网，再开展业务
 
@@ -101,3 +101,66 @@ Linux 内核：实际执行规则
 目标流程：**用户描述需求 → 澄清 → 查状态 → 规划与校验 → 执行与测量 → 解释结果并处理反馈。**
 
 文件改动留给用户审核、提交；Agent 不自行暂存、提交或推送。
+
+---
+
+## 8. R3 两条功能链与记忆定位（2026-11-26 交流整理）
+
+### 8.1 两条差异化业务链怎么理解
+
+- **视频链**：`identify → steer(edge) → video_process → assure`
+- **大传输链**：`identify → steer → assure`（不经过边缘视频处理 `video_process`）
+
+各环节含义：
+1. **`identify`（流量识别）**：从真实抓包／流量内容识别类型（如视频、文件传输、未知）并关联到具体业务流，不轻信用户口头声明或固定端口号。
+2. **`steer`（业务引导）**：结合识别结果与业务凭证，将业务流绑定／转发到核心端或边缘端目标端点。
+3. **`video_process`（边缘视频处理）**：在边缘节点完成媒体变换（如缩放保音轨）并核验业务端完整接收。
+4. **`assure`（原生保障）**：走 5G 原生控制面路径 `PCF → SMF → PFCP → OAI UPF`，安装并核验带宽预留／限速（GBR/MBR）。
+
+**关键认知**：箭头 `→` 代表**编排依赖与逻辑职责顺序**，不是数据包必须在物理上串行跳四个独立设备（例如 `assure` 直接在 VM2 的 UPF 用户面上生效）。
+
+### 8.2 SQLite 记忆的性质与落盘位置
+
+- **短期 vs 长期**：SQLite 本身只是本地持久化引擎。当前项目中（`services/cnf_agent/memory.py` 与 `orchestrator/session.py`）按 `session_id` 隔离保存会话状态快照、append-only 事件审计和幂等操作记录，属于**本地持久化的短期记忆（会话级状态）＋ 审计账本**，尚未做跨会话语义检索或长期经验沉淀。
+- **存储位置**：直接落盘在 Windows 本地仓库目录 `.work/` 下（如 `.work/cnf-agent/*.sqlite` 与 `.work/r3-orchestrator/sessions.db`）；观测台暂缓的旧 `kubectl-ai` 入口则为纯内存会话，两者独立。
+
+---
+
+## 9. 现有 R3 Agent 框架（`orchestrator/`）完整性评估
+
+以 `services/cnf_agent/orchestrator/` 为准，当前离线控制流骨架（**感知 → 规划与确定性校验 → DAG 分层调度与逆序恢复 → 两级状态反馈 → SQLite 会话记忆**）已完成约 **80%–85%**，但距离三节点实网端到端自动闭环仍有约 **15%–20%** 的适配缺口：
+
+| 维度 | 当前状态 | 待补齐的关键缺口 |
+|---|---|---|
+| **合同与感知** | 已对齐 v1 核心模型、四实例目录与 SSH 批量 `/healthz` 探活 | 活跃 PDU 会话、存量流绑定与已安装策略的深度实时同步较简化 |
+| **规划与校验** | 规则基线 + DeepSeek 双引擎、6 项确定性硬校验、局部修复已就位 | 多轮澄清目前采用字符串拼接，精细的字段级增量修改／取消待增强 |
+| **DAG 调度与恢复** | Kahn 分层并行、门禁、故障级联暂停、`DryRun` 仿真完整 | **实网阻塞点**：1) `SshFunctionAdapter` 默认未组装四类实例严格要求的完整 v1 请求载荷与跨步输出传递；2) 自动回滚仅接通 `native-assurance`，`steer`/`video` 远端自动撤回仍为跳过状态 |
+| **测量与反馈** | 区分测量故障与业务不达标、短时波动防抖、两级响应决策已实现 | 缺实网测量结果转 `MeasurementSample` 的自动采集器；一级 `local_reconfigure` 仅累加计数，尚未自动下发 `suggested_patch` |
+| **记忆与工程护栏** | 本地 SQLite 状态持久化与只追加审计日志可用 | 尚未完整继承 R2 已有的 `revision` 乐观锁、`operations` 唯一幂等表、Token/耗时 `Budget` 熔断及集群共享实验窗口锁 |
+
+### 关于“当前设计是否过于简单”的判断
+
+- **控制底座简练是对的**：在状态敏感的 5GC 场景，采用“LLM 结构化生成 + 确定性规则校验 + 受控 DAG 状态机”比多 Agent 自由对话更安全、可解释、易复现。
+- **决策空间目前确实偏薄**：当前目录每类功能仅对应 1 个常驻 `host_worker` 和固定节点，业务类型到功能链几乎是 1:1 静态映射，且只有“参数调用”而无“实例创建／复用／回收”，反馈也偏简单阈值判断。后续需通过**云原生双层编排（实例生命周期 + 业务运行时策略）**与**多业务竞争／跨层异常诊断**拉开与静态脚本的差距。
+
+---
+
+## 10. 后续演进的两大重点（云原生化与去 SSH）
+
+在跑通当前 R3.S4 实网双链基线后，下一阶段架构升级聚焦两个紧密咬合的重点：
+
+### 重点 1：四类功能实例容器化为 k3s `Pod + Service`（真 CNF 化）
+
+将宿主机常驻的四个 `host_worker`（`identify`、`steer`、`video_process`、`assure`）封装为 k3s 集群内的 **`Deployment/Pod + ClusterIP Service`**：
+- 让 Kubernetes 原生接管健康探针、CPU/Memory 资源配额与按需实例生命周期（创建、就绪核验、复用、空闲回收）。
+- **注意差异化权限边界**：
+  - `video_process` 与 `steer` 按常规受控容器配置 `nodeSelector` 与资源上下限（数据入口按需通过 NodePort/HostPort 暴露）；
+  - `identify` 需抓取 N6 `upfdata` 流量，需固定节点并最小化声明 `hostNetwork: true` 与 `NET_RAW` 能力；
+  - `assure` 进集群后可直接通过 K8s 内部 Service DNS 调用 `free5gc` 命名空间的 PCF/SMF SBI 接口，同时保留对 UPF 队列状态的只读核验通道。
+
+### 重点 2：去掉业务路径上的 SSH，统一使用原生 `kubeconfig` + API Server Proxy
+
+Windows 端 Agent 仅持有一份最小 RBAC 权限的 `kubeconfig`，新增 `KubeFunctionAdapter` 替代 `SshFunctionAdapter`，彻底消除每次起 `ssh python3 -` 子进程的时延与间歇超时：
+1. **L1 实例生命周期层（K8s 原生 API）**：读取 Node/Pod 状态与资源余量，执行 CNF 实例的 `create / reuse / scale / delete`（不能用改 YAML 重启 Pod 的方式去下发单次业务策略，否则会中断 PDU 会话或同实例其他业务流）。
+2. **L2 运行时业务配置层（K8s API Server Service Proxy）**：复用同一份 `kubeconfig` 的 TLS 认证通道，直接请求 `https://<apiserver>:6443/api/v1/namespaces/<ns>/services/<cnf-svc>:<port>/proxy/invoke`（及 `/withdraw`、`/healthz`），安全直达各 CNF 控制接口和 5G 原生 QoS 接口。
+3. **省去本地 SSH 端口转发**：在 VM1 的 k3s 配置中将 Tailscale 管理 IP 加入证书 `tls-san`，Windows 即可经 Tailscale 直连 `6443` 端口，实现控制通道的**零 SSH 依赖**，并顺势解锁“实例层 + 策略层”双层智能编排。

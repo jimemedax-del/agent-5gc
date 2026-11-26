@@ -29,6 +29,7 @@ from .contracts import (
 )
 from .perception import ClusterPerceptor, FixturePerceptor, main as perception_main
 from .planner import DeepSeekPlanner, RuleBaselinePlanner, plan_with_repair
+from .scheduler import DryRunFunctionAdapter, SshFunctionAdapter, execute_proposal, recover_operation
 
 
 def _default_fixture_snapshot() -> ObservationSnapshot:
@@ -131,10 +132,70 @@ def _plan_main(argv: list[str]) -> int:
     return 0
 
 
+def _run_main(argv: list[str]) -> int:
+    """端到端编排执行入口：规划校验 -> DAG 调度执行 ->（可选）逆序受控恢复。"""
+    parser = argparse.ArgumentParser(prog='python -m services.cnf_agent.orchestrator run')
+    parser.add_argument('--message', '-m', action='append', required=True, help='用户业务需求原话（可重复传入多条）')
+    parser.add_argument('--provider', choices=('rule', 'deepseek'), default='rule')
+    parser.add_argument('--config', type=Path, default=Path('.work/cnf-agent/deepseek.local.json'))
+    parser.add_argument('--dry-run', action='store_true', help='使用离线仿真适配器（controlled_test 边界，不触碰真集群）')
+    parser.add_argument('--recover', action='store_true', help='执行完成后立即触发逆序受控恢复')
+    args = parser.parse_args(argv)
+
+    snapshot, catalog = (_default_fixture_snapshot(), build_r3_catalog()) if args.dry_run else ClusterPerceptor().observe()
+    msgs = tuple(UserMessageRecord(id=f'm{i}', text=t) for i, t in enumerate(args.message, start=1))
+    intent_in = IntentInput(
+        input_ref=make_ref('r3-intent-in', {'messages': args.message}),
+        session_id='cli-run',
+        revision=1,
+        messages=msgs,
+        request_message_ids=tuple(m.id for m in msgs),
+    )
+    model_in = ModelInput(
+        input_ref=make_ref('r3-model-in', {'intent': intent_in.input_ref, 'catalog': catalog.ref, 'obs': snapshot.ref}),
+        session_id='cli-run',
+        intent_input=intent_in,
+        catalog=catalog,
+        observation=snapshot,
+    )
+
+    provider = DeepSeekPlanner(DeepSeekSettings.load(args.config if args.config.exists() else None)) if args.provider == 'deepseek' else RuleBaselinePlanner()
+    outcome = plan_with_repair(model_in, provider)
+    if outcome.validation.status != 'passed':
+        print(json.dumps({
+            'stage': 'validation_blocked',
+            'status': outcome.validation.status,
+            'issues': [i.model_dump(mode='json') for i in outcome.validation.issues],
+        }, ensure_ascii=False, indent=2))
+        return 1
+
+    adapter = DryRunFunctionAdapter() if args.dry_run else SshFunctionAdapter()
+    origin_kind = 'controlled_test' if args.dry_run else 'validated_proposal'
+    op_snapshot = execute_proposal(outcome.proposal, outcome.validation, catalog, adapter, origin_kind=origin_kind)
+    recovery = recover_operation(op_snapshot, adapter) if args.recover else None
+
+    print(json.dumps({
+        'provider': args.provider,
+        'origin_kind': origin_kind,
+        'operation_id': op_snapshot.operation_id,
+        'status': op_snapshot.status,
+        'total_elapsed_ms': op_snapshot.total_elapsed_ms,
+        'tasks': [
+            {'wave': t.wave_index, 'service_id': t.service_id, 'function_id': t.function_id, 'status': t.status, 'elapsed_ms': t.elapsed_ms}
+            for t in op_snapshot.tasks
+        ],
+        'changes_count': len(op_snapshot.changes),
+        'recovery_status': recovery.status if recovery else None,
+    }, ensure_ascii=False, indent=2))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv and argv[0] == 'plan':
         return _plan_main(argv[1:])
+    if argv and argv[0] == 'run':
+        return _run_main(argv[1:])
     return perception_main(argv)
 
 

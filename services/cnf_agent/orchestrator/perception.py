@@ -90,9 +90,9 @@ def fetch_remote_loopback_batch(
             'ssh',
             '-T',
             '-o', 'BatchMode=yes',
-            '-o', 'ConnectTimeout=8',
-            '-o', 'ServerAliveInterval=8',
-            '-o', 'ServerAliveCountMax=2',
+            '-o', 'ConnectTimeout=25',
+            '-o', 'ServerAliveInterval=10',
+            '-o', 'ServerAliveCountMax=3',
             ssh_alias,
             'python3', '-',
         ],
@@ -101,7 +101,7 @@ def fetch_remote_loopback_batch(
         text=True,
         encoding='utf-8',
         errors='replace',
-        timeout=max(45.0, timeout * max(1, len(urls)) + 10.0),
+        timeout=max(65.0, timeout * max(1, len(urls)) + 25.0),
         **kwargs,
     )
     if completed.returncode != 0:

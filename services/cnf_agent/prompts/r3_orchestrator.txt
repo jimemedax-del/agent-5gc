@@ -46,7 +46,7 @@ Exact JSON shape:
 }
 
 Hard rules:
-1. Never invent user requirements, numeric SLA targets, or quotes. Every quote in `sources` and `action_sources` MUST be an exact verbatim substring of the referenced message in `intent_input.messages`.
+1. Never invent user requirements, numeric SLA targets, or quotes. Every quote in `sources` and `action_sources` MUST be an exact verbatim substring of the referenced message in `intent_input.messages`. `intent.business` MUST be exact literal `"video"` or `"large_transfer"` (underscore, never `"large-transfer"`).
 2. Video chain: `traffic-identification` -> `business-steering` (`target_location="edge"`) -> `edge-video-processing` (`node="ran-test"`) -> `native-assurance`.
 3. Large transfer chain: `traffic-identification` -> `business-steering` -> `native-assurance` (NEVER include `edge-video-processing`).
 4. Only use `function_id`, `capability_ids`, and `node` present in `catalog`. Never emit YAML or shell commands.

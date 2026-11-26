@@ -599,12 +599,55 @@ class DeepSeekPlanner:
             )
         self.client = client
 
+    def _compact_model_input(self, model_input: ModelInput) -> dict[str, Any]:
+        """裁剪冗余的底层证据哈希与载体细节，保留规划所需的全部事实与 ref，防止思考模型耗尽输出预算。"""
+        obs = model_input.observation
+        obs_view = None
+        if obs is not None:
+            obs_view = {
+                'ref': obs.ref,
+                'mode': obs.mode,
+                'observed_at': obs.observed_at.isoformat(),
+                'expires_at': obs.expires_at.isoformat(),
+                'nodes': [
+                    {'name': n.name, 'ready': n.ready, 'locations': list(n.locations or ())}
+                    for n in obs.nodes.items
+                ],
+                'instances': [
+                    {'instance_id': i.instance_id, 'function_id': i.function_id, 'state': i.state}
+                    for i in obs.instances.items
+                ],
+                'capacity': [
+                    {'pool_ref': c.pool_ref, 'resource': c.resource, 'direction': c.direction, 'limit': c.limit, 'committed': c.committed}
+                    for c in obs.capacity.items
+                ],
+            }
+        cat_view = {
+            'ref': model_input.catalog.ref,
+            'functions': [
+                {
+                    'id': f.id, 'kind': f.kind, 'requires': list(f.requires),
+                    'allowed_nodes': list(f.allowed_nodes), 'preferred_node': f.preferred_node,
+                    'capabilities': [{'id': c.id, 'support_status': c.support_status} for c in f.capabilities],
+                }
+                for f in model_input.catalog.functions
+            ],
+        }
+        return {
+            'version': model_input.version,
+            'input_ref': model_input.input_ref,
+            'session_id': model_input.session_id,
+            'intent_input': model_input.intent_input.model_dump(mode='json'),
+            'catalog': cat_view,
+            'observation': obs_view,
+        }
+
     def propose(
         self,
         model_input: ModelInput,
         repair_feedback: tuple[ValidationIssue, ...] = (),
     ) -> ModelOutput:
-        user_payload: dict[str, Any] = {'model_input': model_input.model_dump(mode='json')}
+        user_payload: dict[str, Any] = {'model_input': self._compact_model_input(model_input)}
         if repair_feedback:
             user_payload['repair_feedback'] = [i.model_dump(mode='json') for i in repair_feedback]
         response = self.client.chat.completions.create(
@@ -614,8 +657,11 @@ class DeepSeekPlanner:
                 {'role': 'user', 'content': json.dumps(user_payload, ensure_ascii=False)},
             ],
             response_format={'type': 'json_object'},
-            max_tokens=self.settings.max_output_tokens,
+            max_tokens=max(self.settings.max_output_tokens, 8192),
             stream=False,
         )
-        content = response.choices[0].message.content or ''
+        choice = response.choices[0]
+        content = (choice.message.content or '').strip()
+        if not content:
+            raise ValueError(f'DeepSeek 返回空正文（finish_reason={getattr(choice, "finish_reason", None)}）')
         return ModelOutput.model_validate_json(content)

@@ -508,3 +508,182 @@ class ValidationResult(Contract):
         if self.status != 'passed' and self.preparation_intent_keys:
             raise ValueError('preparation_intent_keys must be empty unless status is passed')
         return self
+
+
+# ---------------------------------------------------------------------------
+# 5. 受控执行、操作快照与恢复合同（接口约定 §10, §13；对应 R3.S4 / 本子 2.3）
+# ---------------------------------------------------------------------------
+
+
+class DispatchContext(Contract):
+    """可信层签发的受控派发上下文：限定本次操作范围、允许动作、上游产出引用与有效期。"""
+
+    version: Literal['r3-dispatch-context-v1'] = 'r3-dispatch-context-v1'
+    ref: str = Field(min_length=1)
+    operation_id: str = Field(min_length=1)
+    origin_kind: Literal['validated_proposal', 'controlled_test']
+    origin_ref: str = Field(min_length=1)
+    service_id: str = Field(min_length=1)
+    intent_key: str = Field(min_length=1)
+    allowed_effects: tuple[str, ...] = ()
+    upstream_artifacts: dict[str, Any] = Field(default_factory=dict)
+    expires_at: datetime
+
+    @model_validator(mode='after')
+    def check_time(self):
+        _ensure_aware(self.expires_at, 'DispatchContext.expires_at')
+        return self
+
+
+class ChangeRecord(Contract):
+    """记录单个受控资源的实际前后态、归属与撤销依据，作为逆序恢复的凭证。"""
+
+    ref: str = Field(min_length=1)
+    operation_id: str = Field(min_length=1)
+    task_id: str = Field(min_length=1)
+    function_id: str = Field(min_length=1)
+    service_id: str = Field(min_length=1)
+    resource_ref: str = Field(min_length=1)
+    before_state_ref: str | None = None
+    after_state_ref: str | None = None
+    rollback_metadata: dict[str, Any] = Field(default_factory=dict)
+    evidence_refs: tuple[str, ...] = ()
+
+
+class StepReceipt(Contract):
+    """功能实例单次调用的标准化回执，严格区分过程状态、现场变更与供下游使用的产物引用。"""
+
+    task_id: str = Field(min_length=1)
+    function_id: str = Field(min_length=1)
+    status: Literal['completed', 'failed', 'not_executed', 'unknown']
+    change_state: Literal['none', 'changed', 'unknown']
+    result_ref: str | None = None
+    resource_ref: str | None = None
+    artifacts: dict[str, Any] = Field(default_factory=dict)
+    error_code: str | None = None
+    error_message: str | None = None
+    evidence_refs: tuple[str, ...] = ()
+    recorded_at: datetime
+
+    @model_validator(mode='after')
+    def check_receipt(self):
+        _ensure_aware(self.recorded_at, 'StepReceipt.recorded_at')
+        if self.status != 'completed' and not self.error_message:
+            raise ValueError('非 completed 回执必须提供 error_message 说明原因')
+        return self
+
+
+class TaskExecutionRecord(Contract):
+    """操作快照中的单步执行记录，包含依赖关系、耗时与回执引用。"""
+
+    task_id: str = Field(min_length=1)
+    intent_key: str = Field(min_length=1)
+    service_id: str = Field(min_length=1)
+    step_key: str = Field(min_length=1)
+    function_id: str = Field(min_length=1)
+    node: str | None = None
+    wave_index: int = Field(ge=0)
+    depends_on: tuple[str, ...] = ()
+    status: Literal['completed', 'failed', 'not_executed', 'unknown']
+    change_state: Literal['none', 'changed', 'unknown']
+    result_ref: str | None = None
+    change_ref: str | None = None
+    elapsed_ms: float = Field(ge=0)
+    reason: str | None = None
+
+
+class OperationSnapshot(Contract):
+    """一次编排执行的完整操作快照（r3-operation-snapshot-v1），含全程耗时埋点。"""
+
+    version: Literal['r3-operation-snapshot-v1'] = 'r3-operation-snapshot-v1'
+    ref: str = Field(min_length=1)
+    operation_id: str = Field(min_length=1)
+    proposal_ref: str = Field(min_length=1)
+    validation_ref: str = Field(min_length=1)
+    origin_kind: Literal['validated_proposal', 'controlled_test']
+    status: Literal['completed', 'failed', 'not_executed', 'unknown']
+    tasks: tuple[TaskExecutionRecord, ...] = ()
+    changes: tuple[ChangeRecord, ...] = ()
+    total_elapsed_ms: float = Field(ge=0)
+    started_at: datetime
+    recorded_at: datetime
+    evidence_refs: tuple[str, ...] = ()
+
+    @model_validator(mode='after')
+    def check_times(self):
+        _ensure_aware(self.started_at, 'OperationSnapshot.started_at')
+        _ensure_aware(self.recorded_at, 'OperationSnapshot.recorded_at')
+        return self
+
+
+class RollbackRecord(Contract):
+    """单条变更的恢复执行与核对记录，恢复动作与核实结果分开表达。"""
+
+    change_ref: str = Field(min_length=1)
+    function_id: str = Field(min_length=1)
+    resource_ref: str = Field(min_length=1)
+    action_status: Literal['executed', 'skipped', 'failed']
+    verify_status: Literal['verified_restored', 'not_restored', 'conflict', 'unknown']
+    reason: str | None = None
+    evidence_refs: tuple[str, ...] = ()
+
+
+class RecoveryReport(Contract):
+    """一次受控恢复的总体报告（r3-recovery-report-v1）。"""
+
+    version: Literal['r3-recovery-report-v1'] = 'r3-recovery-report-v1'
+    ref: str = Field(min_length=1)
+    operation_id: str = Field(min_length=1)
+    status: Literal['recovered', 'partial', 'conflict', 'unknown', 'not_needed']
+    items: tuple[RollbackRecord, ...] = ()
+    recorded_at: datetime
+
+    @model_validator(mode='after')
+    def check_time(self):
+        _ensure_aware(self.recorded_at, 'RecoveryReport.recorded_at')
+        return self
+
+
+# ---------------------------------------------------------------------------
+# 6. 实测采样与两级状态反馈合同（接口约定 §11–12；对应 R3.S4 / 本子 2.3.3）
+# ---------------------------------------------------------------------------
+
+
+class MeasurementSample(Contract):
+    """单次业务实测采样记录，严格区分测量过程状态与业务指标数值。"""
+
+    sample_id: str = Field(min_length=1)
+    service_id: str = Field(min_length=1)
+    observed_at: datetime
+    process_status: Literal['completed', 'failed', 'unknown'] = 'completed'
+    dl_mbps: float | None = Field(default=None, ge=0)
+    forwarding_ok: bool | None = None
+    media_delivered: bool | None = None
+    evidence_refs: tuple[str, ...] = ()
+    error_message: str | None = None
+
+    @model_validator(mode='after')
+    def check_sample(self):
+        _ensure_aware(self.observed_at, 'MeasurementSample.observed_at')
+        if self.process_status != 'completed' and not self.error_message:
+            raise ValueError('测量失败或未知样本必须提供 error_message')
+        return self
+
+
+class FeedbackDecision(Contract):
+    """两级状态反馈结论（r3-feedback-decision-v1）：仅输出受控建议，本身不直接写集群。"""
+
+    version: Literal['r3-feedback-decision-v1'] = 'r3-feedback-decision-v1'
+    ref: str = Field(min_length=1)
+    service_id: str = Field(min_length=1)
+    classification: Literal['healthy', 'measurement_failed', 'transient_jitter', 'sustained_degradation']
+    action: Literal['none', 'observe_only', 'local_reconfigure', 'trigger_replan']
+    reason: str = Field(min_length=1)
+    suggested_patch: dict[str, Any] | None = None
+    sample_ids: tuple[str, ...] = ()
+    recorded_at: datetime
+
+    @model_validator(mode='after')
+    def check_time(self):
+        _ensure_aware(self.recorded_at, 'FeedbackDecision.recorded_at')
+        return self
