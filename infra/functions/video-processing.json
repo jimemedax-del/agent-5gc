@@ -1,0 +1,20 @@
+{
+  "version": "r3-video-instance-settings-v1",
+  "data_address": "192.168.244.130",
+  "data_port": 18782,
+  "control_port": 8781,
+  "location": "edge",
+  "gateway_addresses": ["192.168.244.128"],
+  "worker_limits": {"cpu_millicores": 1000, "memory_bytes": 536870912, "max_tasks": 64},
+  "max_media_bytes": 16777216,
+  "tool_timeout_seconds": 60,
+  "processing": {
+    "width": 320,
+    "height": 180,
+    "video_codec": "h264",
+    "pixel_format": "yuv420p",
+    "quality_crf": 23,
+    "audio_mode": "copy_aac",
+    "container": "mp4"
+  }
+}

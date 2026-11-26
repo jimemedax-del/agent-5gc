@@ -1,0 +1,9 @@
+{
+  "version": "r3-http-steer-instance-settings-v1",
+  "data_address": "192.168.244.128",
+  "data_port": 18774,
+  "control_port": 8777,
+  "allowed_networks": ["192.168.244.128/32", "192.168.244.130/32"],
+  "allowed_ports": [18781, 18782],
+  "max_body_bytes": 16777216
+}

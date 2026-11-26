@@ -18,9 +18,23 @@
 
 | 脚本／模块 | 职责与状态 |
 |---|---|
+| `cnf-identify-instance.py` | 独立识别实例：初始化、导入实际抓包、生成标准请求、调用及管理接口 |
+| `deploy-identify-instance.py` | VM1 识别 host_worker 的不可变发布、状态查询及按 PID 世代停止 |
+| `verify-identify-instance.py` | VM1 专项工具：双 UE 实际下载、N6 抓包、多流业务关联、接口调用与收尾；使用共享实验锁 |
+| `cnf-steer-instance.py` | 独立业务引导实例：初始化、登记 profile、管理接口与 HTTP 内容门控数据入口 |
+| `deploy-steer-instance.py`、`serve-http-endpoint.py` | 按共享窗口部署网关和临时核心／边缘验证接收点；停止时核对依赖及确切进程世代，不替换现有 Envoy／UPF |
+| `verify-steer-instance.py` | VM1 双 UE 实际 POST、配置更新／撤销、目标接收证据及跨 NAT 的 N6 响应关联；支持只读重析已有证据 |
+| `run-function-verification.py` | 将独立功能验证作为唯一远端作业启动、查询、只读分析及归档；断线后核对原作业，不重复发流 |
+| `cnf-video-instance.py`、`deploy-video-instance.py` | VM3 有界视频功能实例：标准任务、业务入口核对、保音处理、完整解码及受业务凭证约束的产物端点 |
+| `prepare-video-runtime.py`、`deploy-video-runtime.py` | 下载并核对固定哈希静态 FFmpeg，仅写项目专用目录，不安装 VM 系统软件 |
+| `verify-video-instance.py` | 桌面经既有 SSH 分别控制两节点，验证实际 UE 上传、边缘处理、接收与 N6 关联；取得 video_output／media_delivery 测量并撤销测试绑定 |
+| `lifecycle-video-instance.py` | 查询、重启或停止确切视频 worker；变更前核对入口依赖、任务／访问绑定及实际进程，支持原回执重启核对 |
+| `cnf-assure-instance.py`、`deploy-assure-instance.py` | 原生保障独立 worker；沿现有 PCF→SMF→PFCP→UPF 下发，公共模式为 assess／apply，管理面支持精确归属的查询、撤销与绑定释放 |
+| `qualify-native-adapter.py`、`verify-assure-instance.py` | 分别验证底层原生适配器与正式功能接口；速率、采集时长和实验窗口显式传入，保留接收端、PFCP、实际队列与回收证据；断线后按原 run-id 查询 |
+| `lifecycle-assure-instance.py` | 仅重启无活动策略／绑定／未决任务的确切保障 worker，并核对原功能回执；不重启核心网或 UPF |
 | `cnf-agent.py`、`services/cnf_agent/functional.py` | 现有 Agent 与旧 draft 功能规划／离线检查；新接口适配待开发 |
 | `evaluate-http-traffic-candidate.py` | 受控明文 HTTP 内容识别候选，不按端口／文件名分类 |
-| `cnf-video-process.py` | FFmpeg/ffprobe 本地视频候选处理；不代表在线业务交付已完成 |
+| `cnf-video-process.py` | 旧本地视频候选，原配置会丢弃音轨；当前保音功能使用上述新视频实例，不将候选结果计为在线业务交付 |
 | `start-cluster-dashboard.py`、`cluster-dashboard.py` | 观测台入口与状态查询；发流按页面及对应模块的限定范围操作 |
 | `promote-native-upf.py`、`cnf-oai-upf-experiment.py` | 原生底座采用／显式回退及受控专项窗口工具，依当前维护记录使用 |
 | `measure-oai-native-qos.py`、`audit-oai-native-qos.py` | 原生下行试验与对应证据审计 |
