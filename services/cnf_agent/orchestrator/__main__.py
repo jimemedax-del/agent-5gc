@@ -1,0 +1,142 @@
+"""CLI entry point for `python -m services.cnf_agent.orchestrator`.
+
+Supports:
+  - Read-only perception probe:  python -m services.cnf_agent.orchestrator --live
+  - Planning smoke test:         python -m services.cnf_agent.orchestrator plan --message "..." --provider deepseek
+"""
+
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timedelta, timezone
+import json
+from pathlib import Path
+import sys
+
+from ..deepseek import DeepSeekSettings
+from .catalog import build_r3_catalog
+from .contracts import (
+    CapacityItem,
+    InstanceItem,
+    IntentInput,
+    ModelInput,
+    NodeItem,
+    NodePressure,
+    ObservationCollection,
+    ObservationSnapshot,
+    UserMessageRecord,
+    make_ref,
+)
+from .perception import ClusterPerceptor, FixturePerceptor, main as perception_main
+from .planner import DeepSeekPlanner, RuleBaselinePlanner, plan_with_repair
+
+
+def _default_fixture_snapshot() -> ObservationSnapshot:
+    now = datetime.now(timezone.utc)
+    nodes = (
+        NodeItem(name='lhm-virtual-machine', uid='uid-vm1', ready=True, pressure=NodePressure(memory=False, disk=False, pid=False), locations=('core',), observed_at=now),
+        NodeItem(name='worker-upf', uid='uid-vm2', ready=True, pressure=NodePressure(memory=False, disk=False, pid=False), locations=('user_plane',), observed_at=now),
+        NodeItem(name='ran-test', uid='uid-vm3', ready=True, pressure=NodePressure(memory=False, disk=False, pid=False), locations=('edge', 'ran'), observed_at=now),
+    )
+    instances = (
+        InstanceItem(instance_id='r3-identify-03', function_id='traffic-identification', state='ready', observed_at=now),
+        InstanceItem(instance_id='r3-steer-01', function_id='business-steering', state='ready', observed_at=now),
+        InstanceItem(instance_id='r3-video-03', function_id='edge-video-processing', state='ready', observed_at=now),
+        InstanceItem(instance_id='r3-assure-01', function_id='native-assurance', state='ready', observed_at=now),
+    )
+    cap = CapacityItem(
+        pool_ref='r3-native-qos-dl-root',
+        ref='cap-dl-root',
+        owner={'type': 'native_backend', 'backend_ref': 'r3-assure-01'},
+        resource='qos_bandwidth',
+        unit='Mbps',
+        direction='downlink',
+        accounting_contract_ref='r3-oai-qos-development-v1',
+        accounting_contract={'shared_root_capacity_mbps': 10.0},
+        limit=10.0,
+        committed=0.0,
+        headroom=10.0,
+        observed_at=now,
+    )
+    empty = ObservationCollection(status='unavailable', items=())
+    return ObservationSnapshot(
+        ref=make_ref('r3-obs-fixture', {'observed_at': now.isoformat()}),
+        mode='fixture',
+        observed_at=now,
+        expires_at=now + timedelta(seconds=120),
+        nodes=ObservationCollection(status='complete', items=nodes),
+        instances=ObservationCollection(status='complete', items=instances),
+        ue_sessions=empty,
+        service_bindings=empty,
+        policies=empty,
+        capacity=ObservationCollection(status='complete', items=(cap,)),
+    )
+
+
+def _plan_main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog='python -m services.cnf_agent.orchestrator plan')
+    parser.add_argument('--message', '-m', action='append', required=True, help='User intent message (repeatable)')
+    parser.add_argument('--provider', choices=('rule', 'deepseek'), default='rule')
+    parser.add_argument('--config', type=Path, default=Path('.work/cnf-agent/deepseek.local.json'))
+    parser.add_argument('--live-obs', action='store_true', help='Use live ClusterPerceptor instead of fixture')
+    parser.add_argument('--fixture', type=Path, help='Load custom mode=fixture observation JSON')
+    args = parser.parse_args(argv)
+
+    if args.live_obs:
+        snapshot, catalog = ClusterPerceptor().observe()
+    elif args.fixture:
+        snapshot, catalog = FixturePerceptor(args.fixture).observe()
+    else:
+        snapshot, catalog = _default_fixture_snapshot(), build_r3_catalog()
+
+    msgs = tuple(UserMessageRecord(id=f'm{i}', text=t) for i, t in enumerate(args.message, start=1))
+    intent_in = IntentInput(
+        input_ref=make_ref('r3-intent-in', {'messages': args.message}),
+        session_id='cli-plan',
+        revision=1,
+        messages=msgs,
+        request_message_ids=tuple(m.id for m in msgs),
+    )
+    model_in = ModelInput(
+        input_ref=make_ref('r3-model-in', {'intent': intent_in.input_ref, 'catalog': catalog.ref, 'obs': snapshot.ref}),
+        session_id='cli-plan',
+        intent_input=intent_in,
+        catalog=catalog,
+        observation=snapshot,
+    )
+
+    if args.provider == 'deepseek':
+        cfg = args.config if args.config.exists() else None
+        provider = DeepSeekPlanner(DeepSeekSettings.load(cfg))
+    else:
+        provider = RuleBaselinePlanner()
+
+    outcome = plan_with_repair(model_in, provider)
+    report = {
+        'provider': args.provider,
+        'status': outcome.validation.status,
+        'preparation_intent_keys': list(outcome.validation.preparation_intent_keys),
+        'attempts': [a.model_dump(mode='json') for a in outcome.attempts],
+        'service_id_map': outcome.proposal.service_id_map,
+        'chains': [
+            {
+                'intent_key': c.intent_key,
+                'steps': [{'function_id': s.function_id, 'node': s.node, 'target_location': s.target_location, 'activation': s.activation} for s in c.steps],
+            }
+            for c in outcome.proposal.model_output.chains
+        ],
+        'issues': [i.model_dump(mode='json') for i in outcome.validation.issues],
+    }
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == 'plan':
+        return _plan_main(argv[1:])
+    return perception_main(argv)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

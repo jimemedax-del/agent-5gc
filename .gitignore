@@ -1,5 +1,6 @@
 .ssh/
 .vscode/
+.venv/
 .work/
 tmp/
 tools/
