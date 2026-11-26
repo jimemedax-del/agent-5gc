@@ -3,6 +3,7 @@
 .venv/
 .work/
 tmp/
+report/
 tools/
 results/
 *.log

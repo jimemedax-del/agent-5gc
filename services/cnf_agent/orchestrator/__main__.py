@@ -192,11 +192,13 @@ def _run_main(argv: list[str]) -> int:
 
 
 def _live_run_main(argv: list[str]) -> int:
-    """真机实网闭环入口：真实感知 -> 真实模型规划校验 -> 共享锁真机下发与核验 -> 自动撤场 -> 归档证据。"""
+    """真机实网闭环入口：真实感知 -> 真实模型规划校验 -> 共享锁真机下发与过流量实测 -> 视频边缘交付 -> 两级反馈 -> 自动撤场。"""
     parser = argparse.ArgumentParser(prog='python -m services.cnf_agent.orchestrator live-run')
     parser.add_argument('--message', '-m', action='append', required=True, help='用户业务需求原话（可重复）')
     parser.add_argument('--provider', choices=('rule', 'deepseek'), default='deepseek')
     parser.add_argument('--config', type=Path, default=Path('.work/cnf-agent/deepseek.local.json'))
+    parser.add_argument('--measure-seconds', type=int, default=0, help='开启双 UE 并发真实下行 iperf3 实测时长（秒）')
+    parser.add_argument('--video-sample', type=Path, help='若提供带音轨 MP4 路径，同步执行真实引导 + VM3 边缘视频处理与接收核验')
     parser.add_argument('--evidence-dir', type=Path, default=Path('results/20261126-r3-agent-live-run'))
     args = parser.parse_args(argv)
 
@@ -205,6 +207,8 @@ def _live_run_main(argv: list[str]) -> int:
         provider_name=args.provider,
         config_path=args.config,
         auto_recover=True,
+        measure_seconds=args.measure_seconds,
+        video_sample_path=args.video_sample,
         evidence_dir=args.evidence_dir,
     )
     print(json.dumps(summary, ensure_ascii=False, indent=2))

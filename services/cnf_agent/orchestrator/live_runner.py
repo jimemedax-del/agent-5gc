@@ -21,16 +21,19 @@ from uuid import uuid4
 
 from ..deepseek import DeepSeekSettings
 from ..experiment_window import ExperimentWindow
-from .contracts import IntentInput, ModelInput, UserMessageRecord, make_ref
+from .contracts import BusinessIntent, IntentInput, ModelInput, UserMessageRecord, make_ref
+from .feedback import evaluate_feedback
+from .live_payloads import measurement_sample_from_evidence
 from .perception import ClusterPerceptor
 from .planner import DeepSeekPlanner, RuleBaselinePlanner, plan_with_repair
 from .scheduler import build_execution_dag
 
-UE_MAP: dict[str, tuple[str, str]] = {
-    'ue1': ('ueransim-ue', 'imsi-208930000000001'),
-    'ue2': ('cnf-a-ue2', 'imsi-208930000000002'),
+UE_MAP: dict[str, tuple[str, str, int]] = {
+    'ue1': ('ueransim-ue', 'imsi-208930000000001', 31601),
+    'ue2': ('cnf-a-ue2', 'imsi-208930000000002', 31602),
 }
 REMOTE_EXEC_SCRIPT = Path(__file__).with_name('remote_assure_exec.py')
+REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 def run_live_agent_chain(
@@ -39,6 +42,8 @@ def run_live_agent_chain(
     provider_name: str = 'deepseek',
     config_path: Path = Path('.work/cnf-agent/deepseek.local.json'),
     auto_recover: bool = True,
+    measure_seconds: int = 0,
+    video_sample_path: Path | None = None,
     evidence_dir: Path | None = None,
 ) -> dict[str, Any]:
     """执行端到端真机 Agent 闭环：感知 -> 规划校验 -> 共享锁下发真机实例 -> 核验 -> 自动撤场 -> 归档证据。"""
@@ -96,7 +101,7 @@ def run_live_agent_chain(
         dl_bws = [bw for bw in draft.intent.bandwidth_targets if bw.direction == 'downlink']
         if not dl_bws:
             continue
-        deployment, supi = UE_MAP[slot]
+        deployment, supi, port = UE_MAP[slot]
         targets.append({
             'intent_key': draft.key,
             'service_id': f'{op_id}-{slot}',
@@ -104,6 +109,7 @@ def run_live_agent_chain(
             'slot': slot,
             'deployment': deployment,
             'supi': supi,
+            'port': port,
             'business': draft.intent.business,
             'min_mbps': dl_bws[0].min_mbps,
             'max_mbps': dl_bws[0].max_mbps,
@@ -127,6 +133,7 @@ def run_live_agent_chain(
             'assure_state_dir': assure_state_dir,
             'window': window_evidence,
             'targets': targets,
+            'measure_seconds': measure_seconds,
             'auto_recover': auto_recover,
         }
         payload_script = f'CFG = {remote_cfg!r}\n' + remote_source
@@ -141,7 +148,7 @@ def run_live_agent_chain(
             text=True,
             encoding='utf-8',
             errors='replace',
-            timeout=120.0,
+            timeout=max(120.0, measure_seconds + 110.0),
             **kwargs,
         )
 
@@ -149,8 +156,58 @@ def run_live_agent_chain(
         raise RuntimeError(f'VM1 实网执行脚本返回非零退出码：\nSTDOUT: {completed.stdout}\nSTDERR: {completed.stderr}')
     live_result = json.loads(completed.stdout)
 
+    # 5. 若规划含边缘视频处理且提供视频样本，联动执行真实引导 + VM3 FFmpeg 处理 + UE 接收核验 + 自动撤场
+    video_e2e: dict[str, Any] | None = None
+    has_video_step = any(n.step.function_id == 'edge-video-processing' for w in waves for n in w)
+    if video_sample_path is not None and has_video_step:
+        video_run_id = uuid4().hex
+        video_out_dir = (evidence_dir / f'video-e2e-{video_run_id[:8]}') if evidence_dir else Path(f'results/20261126-r3-agent-full-chain/video-e2e-{video_run_id[:8]}')
+        video_cmd = [
+            sys.executable,
+            str(REPO_ROOT / 'scripts/verify-video-instance.py'),
+            '--deployment', str(REPO_ROOT / 'results/20261125-r3-function-instances/video-deployment-03.json'),
+            '--gateway-deployment', str(REPO_ROOT / 'results/20261125-r3-function-instances/steer-deployment-01.json'),
+            '--video', str(video_sample_path),
+            '--out', str(video_out_dir),
+            '--run-id', video_run_id,
+            '--window-seconds', '180',
+        ]
+        v_proc = subprocess.run(video_cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=240.0, **kwargs)
+        v_summary_path = video_out_dir / 'summary.json'
+        if v_proc.returncode == 0 and v_summary_path.is_file():
+            video_e2e = json.loads(v_summary_path.read_text(encoding='utf-8'))
+        else:
+            video_e2e = {'passed': False, 'returncode': v_proc.returncode, 'stderr': v_proc.stderr[-800:]}
+
+    # 6. 将真实过流量测量与视频交付证据送入两级状态反馈模块（feedback.py）验证闭环判定
+    feedback_decisions: list[dict[str, Any]] = []
+    intents_by_sid = {
+        outcome.proposal.service_id_map[d.key]: d.intent.model_copy(update={'service_id': outcome.proposal.service_id_map[d.key]})
+        for d in outcome.proposal.model_output.intents
+        if d.key in outcome.proposal.service_id_map
+    }
+    for m in live_result.get('measurements') or []:
+        psid = m.get('planned_service_id')
+        intent_obj: BusinessIntent | None = intents_by_sid.get(psid)
+        if intent_obj is None:
+            continue
+        media_ev = None
+        if intent_obj.business == 'video' and video_e2e is not None:
+            delivered_ok = bool(video_e2e.get('passed') and video_e2e.get('delivery_measurement_ref'))
+            media_ev = {'ref': video_e2e.get('delivery_measurement_ref'), 'conclusion': 'met' if delivered_ok else 'not_met'}
+        sample = measurement_sample_from_evidence(
+            sample_id=f'{op_id}-{m["slot"]}-live',
+            service_id=psid,
+            bandwidth_measurement=m,
+            forwarding_result={'status': 'verified'} if (intent_obj.business == 'video' and video_e2e and video_e2e.get('passed')) else None,
+            media_delivery_measurement=media_ev,
+        )
+        decision = evaluate_feedback(psid, intent_obj, [sample], sustain_window=1)
+        feedback_decisions.append(decision.model_dump(mode='json'))
+
     total_ms = round((time.perf_counter() - t_total_start) * 1000.0, 2)
     orchestrate_and_apply_ms = round(obs_ms + plan_ms + float(live_result.get('exec_elapsed_ms') or 0.0), 2)
+    video_ok = True if video_e2e is None else bool(video_e2e.get('passed'))
     summary = {
         'version': 'r3-agent-live-execution-v1',
         'recorded_at': datetime.now(timezone.utc).isoformat(),
@@ -173,7 +230,9 @@ def run_live_agent_chain(
         },
         'window_lock': window_evidence,
         'live_execution': live_result,
-        'passed': bool(live_result.get('ok')),
+        'video_e2e': video_e2e,
+        'feedback_decisions': feedback_decisions,
+        'passed': bool(live_result.get('ok')) and video_ok,
     }
 
     if evidence_dir is not None:

@@ -7,8 +7,7 @@
 4. 执行结束后按安装逆序调用 /withdraw 与 /release-binding，并核验 UPF 原生队列 100% 恢复基线。
 """
 
-from __future__ import annotations
-
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -211,7 +210,45 @@ def run_remote(cfg: dict) -> dict:
                 'verified_installed': verified_installed,
                 'apply_elapsed_ms': apply_ms,
             })
+
+        # 若启用实网过流量测量，在两条原生 QoS 策略生效期间同步运行双 UE 真实下行 TCP 实测
+        measurements: list[dict] = []
+        measure_seconds = int(cfg.get('measure_seconds') or 0)
+        if measure_seconds > 0 and installed:
+            def _measure_one(entry: tuple[dict, dict, dict, dict, dict]) -> dict:
+                item, _binding, session, _call, _applied = entry
+                data = json.loads(engine.backend.kube(
+                    '-n', 'free5gc', 'exec', 'deploy/' + item['deployment'], '--',
+                    'iperf3', '-c', '192.168.244.128', '-p', str(item['port']),
+                    '-B', session['body']['PDUAddress'], '-R', '-P', '1',
+                    '-t', str(measure_seconds), '-b', '20M', '-J', '--connect-timeout', '3000',
+                    timeout=measure_seconds + 25,
+                ))
+                if data.get('error'):
+                    return {
+                        'slot': item['slot'], 'service_id': item['service_id'],
+                        'process_status': 'failed', 'conclusion': 'indeterminate',
+                        'error': str(data['error']),
+                    }
+                rsum = data['end']['sum_received']
+                mbps = round(rsum['bytes'] * 8.0 / rsum['seconds'] / 1_000_000.0, 3)
+                min_ok = True if item['min_mbps'] is None else (mbps >= item['min_mbps'])
+                max_ok = True if item['max_mbps'] is None else (mbps <= item['max_mbps'])
+                return {
+                    'slot': item['slot'],
+                    'service_id': item['service_id'],
+                    'planned_service_id': item['planned_service_id'],
+                    'process_status': 'completed',
+                    'metrics': {'received_mbps': mbps, 'received_bytes': rsum['bytes'], 'seconds': round(rsum['seconds'], 3)},
+                    'target_min_mbps': item['min_mbps'],
+                    'target_max_mbps': item['max_mbps'],
+                    'conclusion': 'met' if (min_ok and max_ok) else 'not_met',
+                }
+
+            with ThreadPoolExecutor(max_workers=len(installed)) as pool:
+                measurements = list(pool.map(_measure_one, installed))
     except Exception as exc:
+        measurements = []
         errors.append(str(exc))
 
     exec_elapsed_ms = round((time.perf_counter() - t_exec_start) * 1000.0, 2)
@@ -251,14 +288,16 @@ def run_remote(cfg: dict) -> dict:
     after_classes = sorted(c['class_id'] for c in after['classes'])
     baseline_restored = after_classes == before_classes
 
+    all_met = all(m.get('conclusion') == 'met' for m in measurements) if measurements else True
     return {
-        'ok': (not errors) and baseline_restored and len(step_records) == len(cfg['targets']),
+        'ok': (not errors) and baseline_restored and len(step_records) == len(cfg['targets']) and all_met,
         'operation_id': cfg['operation_id'],
         'exec_elapsed_ms': exec_elapsed_ms,
         'before_classes': before_classes,
         'after_classes': after_classes,
         'baseline_restored': baseline_restored,
         'steps': step_records,
+        'measurements': measurements,
         'cleanup': cleanup_records,
         'errors': errors,
     }
