@@ -1,0 +1,104 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: r3-steer
+  namespace: r3-functions
+  labels:
+    app.kubernetes.io/name: r3-steer
+    r3.cnf/function-kind: steer
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: r3-steer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: r3-steer
+        r3.cnf/function-kind: steer
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: lhm-virtual-machine
+      containers:
+        - name: steer
+          image: local/r3-steer:v1
+          imagePullPolicy: Never
+          env:
+            - name: R3_INSTANCE_ID
+              value: r3-steer-pod-01
+            - name: R3_CONTROL_PORT
+              value: "8777"
+            - name: R3_DATA_PORT
+              value: "18774"
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          ports:
+            - name: control
+              containerPort: 8777
+              protocol: TCP
+            - name: data
+              containerPort: 18774
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: control
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: control
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          volumeMounts:
+            - name: state
+              mountPath: /var/lib/r3-steer
+      volumes:
+        - name: state
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: r3-steer
+  namespace: r3-functions
+  labels:
+    app.kubernetes.io/name: r3-steer
+    r3.cnf/function-kind: steer
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: r3-steer
+  ports:
+    - name: control
+      port: 8777
+      targetPort: control
+      nodePort: 30777
+      protocol: TCP
+    - name: data
+      port: 18774
+      targetPort: data
+      nodePort: 30774
+      protocol: TCP

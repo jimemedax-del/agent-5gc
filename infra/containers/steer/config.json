@@ -1,0 +1,52 @@
+{
+  "version": "r3-container-function-spec-v1",
+  "function_id": "business-steering",
+  "kind": "steer",
+  "image": "local/r3-steer:v1",
+  "base_image": "local/python:3.12-slim",
+  "namespace": "r3-functions",
+  "default_instance_id": "r3-steer-pod-01",
+  "ports": {
+    "control": 8777,
+    "control_node_port": 30777,
+    "data": 18774,
+    "data_node_port": 30774
+  },
+  "settings": {
+    "version": "r3-http-steer-instance-settings-v1",
+    "data_address": "0.0.0.0",
+    "data_port": 18774,
+    "control_port": 8777,
+    "allowed_networks": [
+      "10.42.0.0/16",
+      "10.43.0.0/16",
+      "192.168.244.0/24",
+      "127.0.0.1/32"
+    ],
+    "allowed_ports": [18781, 18782, 30782],
+    "max_body_bytes": 16777216
+  },
+  "resources": {
+    "requests": {
+      "cpu": "100m",
+      "memory": "64Mi"
+    },
+    "limits": {
+      "cpu": "500m",
+      "memory": "256Mi"
+    }
+  },
+  "source_files": [
+    "services/cnf_agent/__init__.py",
+    "services/cnf_agent/traffic_capture.py",
+    "services/cnf_agent/function_instance.py",
+    "services/cnf_agent/function_host.py",
+    "services/cnf_agent/function_json.py",
+    "services/cnf_agent/function_mutations.py",
+    "services/cnf_agent/http_traffic_candidate.py",
+    "services/cnf_agent/http_steering.py",
+    "services/cnf_agent/steer_function.py",
+    "services/cnf_agent/steer_profile.py",
+    "services/cnf_agent/steer_instance.py"
+  ]
+}

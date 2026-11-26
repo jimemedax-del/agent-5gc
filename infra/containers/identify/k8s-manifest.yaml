@@ -1,0 +1,101 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: r3-functions
+  labels:
+    app.kubernetes.io/part-of: r3-orchestration
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: r3-identify
+  namespace: r3-functions
+  labels:
+    app.kubernetes.io/name: r3-identify
+    r3.cnf/function-kind: identify
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: r3-identify
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: r3-identify
+        r3.cnf/function-kind: identify
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: lhm-virtual-machine
+      containers:
+        - name: identify
+          image: local/r3-identify:v1
+          imagePullPolicy: Never
+          env:
+            - name: R3_INSTANCE_ID
+              value: r3-identify-pod-01
+            - name: R3_CONTROL_PORT
+              value: "8775"
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          ports:
+            - name: control
+              containerPort: 8775
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: control
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: control
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          volumeMounts:
+            - name: state
+              mountPath: /var/lib/r3-identify
+      volumes:
+        - name: state
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: r3-identify
+  namespace: r3-functions
+  labels:
+    app.kubernetes.io/name: r3-identify
+    r3.cnf/function-kind: identify
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: r3-identify
+  ports:
+    - name: control
+      port: 8775
+      targetPort: control
+      nodePort: 30775
+      protocol: TCP

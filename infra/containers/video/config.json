@@ -1,0 +1,74 @@
+{
+  "version": "r3-container-function-spec-v1",
+  "function_id": "edge-video-processing",
+  "kind": "video_process",
+  "image": "local/r3-video:v1",
+  "base_image": "local/python:3.12-slim",
+  "namespace": "r3-functions",
+  "default_instance_id": "r3-video-pod-01",
+  "ports": {
+    "control": 8781,
+    "control_node_port": 30781,
+    "data": 18782,
+    "data_node_port": 30782
+  },
+  "settings": {
+    "version": "r3-video-instance-settings-v1",
+    "data_address": "0.0.0.0",
+    "data_port": 18782,
+    "control_port": 8781,
+    "location": "edge",
+    "gateway_networks": [
+      "10.42.0.0/16",
+      "10.43.0.0/16",
+      "172.16.0.0/12",
+      "192.168.244.0/24",
+      "127.0.0.1/32"
+    ],
+    "worker_limits": {
+      "cpu_millicores": 1000,
+      "memory_bytes": 536870912,
+      "max_tasks": 64
+    },
+    "max_media_bytes": 16777216,
+    "tool_timeout_seconds": 60,
+    "processing": {
+      "width": 320,
+      "height": 180,
+      "video_codec": "h264",
+      "pixel_format": "yuv420p",
+      "quality_crf": 23,
+      "audio_mode": "copy_aac",
+      "container": "mp4"
+    }
+  },
+  "ffmpeg_runtime": {
+    "source_host": "free5gc-vm-3",
+    "source_dir": "/home/lhm3/.work/r3-functions/video/runtime/abda8d77ce8309141f83ab8edf0596834087c52467f6badf376a6a2a4c87cf67",
+    "container_bin_dir": "/usr/local/bin"
+  },
+  "resources": {
+    "requests": {
+      "cpu": "250m",
+      "memory": "128Mi"
+    },
+    "limits": {
+      "cpu": "1000m",
+      "memory": "512Mi"
+    }
+  },
+  "source_files": [
+    "services/cnf_agent/__init__.py",
+    "services/cnf_agent/traffic_capture.py",
+    "services/cnf_agent/function_instance.py",
+    "services/cnf_agent/function_host.py",
+    "services/cnf_agent/function_json.py",
+    "services/cnf_agent/function_mutations.py",
+    "services/cnf_agent/function_resources.py",
+    "services/cnf_agent/function_measurements.py",
+    "services/cnf_agent/media_tools.py",
+    "services/cnf_agent/video_profile.py",
+    "services/cnf_agent/video_function.py",
+    "services/cnf_agent/video_instance.py"
+  ]
+}

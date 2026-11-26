@@ -1,0 +1,105 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: r3-video
+  namespace: r3-functions
+  labels:
+    app.kubernetes.io/name: r3-video
+    r3.cnf/function-kind: video_process
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: r3-video
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: r3-video
+        r3.cnf/function-kind: video_process
+    spec:
+      # 默认调度到边缘节点 ran-test，后续可由 Agent 按时延/负载动态覆写 nodeSelector
+      nodeSelector:
+        kubernetes.io/hostname: ran-test
+      containers:
+        - name: video
+          image: local/r3-video:v1
+          imagePullPolicy: Never
+          env:
+            - name: R3_INSTANCE_ID
+              value: r3-video-pod-01
+            - name: R3_CONTROL_PORT
+              value: "8781"
+            - name: R3_DATA_PORT
+              value: "18782"
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: POD_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          ports:
+            - name: control
+              containerPort: 8781
+              protocol: TCP
+            - name: data
+              containerPort: 18782
+              protocol: TCP
+          resources:
+            requests:
+              cpu: 250m
+              memory: 128Mi
+            limits:
+              cpu: 1000m
+              memory: 512Mi
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: control
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: control
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          volumeMounts:
+            - name: state
+              mountPath: /var/lib/r3-video
+      volumes:
+        - name: state
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: r3-video
+  namespace: r3-functions
+  labels:
+    app.kubernetes.io/name: r3-video
+    r3.cnf/function-kind: video_process
+spec:
+  type: NodePort
+  selector:
+    app.kubernetes.io/name: r3-video
+  ports:
+    - name: control
+      port: 8781
+      targetPort: control
+      nodePort: 30781
+      protocol: TCP
+    - name: data
+      port: 18782
+      targetPort: data
+      nodePort: 30782
+      protocol: TCP
