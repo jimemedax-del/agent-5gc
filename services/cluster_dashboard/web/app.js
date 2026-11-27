@@ -146,7 +146,7 @@ function toast(text) {
   toastTimer = setTimeout(() => $("#toast").classList.add("hidden"), 4500);
 }
 function switchView(name) {
-  if (!["overview", "topology", "traffic", "agent", "resources", "health", "guide"].includes(name))
+  if (!["overview", "topology", "agent", "resources", "health", "guide"].includes(name))
     name = "overview";
   view = name;
   $$(".view").forEach((e) =>
@@ -156,8 +156,7 @@ function switchView(name) {
     e.classList.toggle("active", e.dataset.view === name),
   );
   const titles = {
-    agent: ["让需求，与网络对话", "向5GC智能体提问，查看工具调用与真实结果，逐步确认每一次操作。", "5GC智能体"],
-    traffic: ["让流量，按需出发", "配置一次真实传输，观察路径、方向与结果。", "流量实验"],
+    agent: ["5GC 编排智能体", "自然语言驱动网络功能编排、安全校验与集群落实。", "5GC智能体"],
     overview: [
       "把网络，看清楚",
       "从终端接入到核心与边缘，每一个节点、每一段连接，尽在此处。",
@@ -1172,7 +1171,6 @@ function renderCurrent() {
   } else if (view === "topology") renderTopology();
   else if (view === "resources") renderResources();
   else if (view === "health") renderHealth();
-  else if (view === "traffic") window.renderTraffic?.();
   else renderGuide();
 }
 function renderFreshness() {

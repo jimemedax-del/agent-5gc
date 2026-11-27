@@ -45,6 +45,17 @@ from .contracts import (
     ValidationResult,
 )
 from .feedback import evaluate_feedback
+from .k8s_runtime import (
+    DEFAULT_KUBECONFIG,
+    FUNCTION_DEPLOYMENTS,
+    R3_FUNCTIONS_NAMESPACE,
+    FunctionPodStatus,
+    K8sRuntimeDriver,
+    LifecycleActionResult,
+    NodeLatencyProbe,
+    NodeMetrics,
+    PlacementDecision,
+)
 from .live_payloads import (
     build_assure_withdraw_payload,
     build_live_invoke_payload,

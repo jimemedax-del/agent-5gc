@@ -16,7 +16,7 @@ from pathlib import Path
 import subprocess
 import sys
 import time
-from typing import Any
+from typing import Any, Callable
 from uuid import uuid4
 
 from ..deepseek import DeepSeekSettings
@@ -45,18 +45,26 @@ def run_live_agent_chain(
     measure_seconds: int = 0,
     video_sample_path: Path | None = None,
     evidence_dir: Path | None = None,
+    on_progress: Callable[[str, dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """执行端到端真机 Agent 闭环：感知 -> 规划校验 -> 共享锁下发真机实例 -> 核验 -> 自动撤场 -> 归档证据。"""
     t_total_start = time.perf_counter()
 
+    def _emit(event: str, payload: dict[str, Any]) -> None:
+        if on_progress is not None:
+            on_progress(event, payload)
+
     # 1. 真机全量感知
+    _emit('perceiving', {})
     t_obs = time.perf_counter()
     snapshot, catalog = ClusterPerceptor().observe()
     obs_ms = round((time.perf_counter() - t_obs) * 1000.0, 2)
+    _emit('perceived', {'snapshot': snapshot, 'catalog': catalog, 'obs_ms': obs_ms})
     if snapshot.nodes.status != 'complete' or snapshot.instances.status != 'complete':
         raise RuntimeError(f'集群或四实例未全部就绪，拒绝实网下发：{list(snapshot.issues)}')
 
     # 2. 模型规划与确定性校验
+    _emit('planning', {})
     t_plan = time.perf_counter()
     msgs = tuple(UserMessageRecord(id=f'm{i}', text=t) for i, t in enumerate(messages, start=1))
     intent_in = IntentInput(
@@ -80,6 +88,7 @@ def run_live_agent_chain(
     )
     outcome = plan_with_repair(model_in, provider)
     plan_ms = round((time.perf_counter() - t_plan) * 1000.0, 2)
+    _emit('planned', {'outcome': outcome, 'plan_ms': plan_ms})
 
     if outcome.validation.status != 'passed' or not outcome.validation.preparation_intent_keys:
         raise RuntimeError(
@@ -92,6 +101,7 @@ def run_live_agent_chain(
     waves = build_execution_dag(
         outcome.proposal, catalog, op_id, allowed_intent_keys=set(outcome.validation.preparation_intent_keys)
     )
+    _emit('executing', {'waves': waves, 'op_id': op_id})
     targets: list[dict[str, Any]] = []
     for draft in outcome.proposal.model_output.intents:
         if draft.key not in outcome.validation.preparation_intent_keys:
@@ -155,6 +165,7 @@ def run_live_agent_chain(
     if completed.returncode != 0:
         raise RuntimeError(f'VM1 实网执行脚本返回非零退出码：\nSTDOUT: {completed.stdout}\nSTDERR: {completed.stderr}')
     live_result = json.loads(completed.stdout)
+    _emit('measuring', {'live_result': live_result})
 
     # 5. 若规划含边缘视频处理且提供视频样本，联动执行真实引导 + VM3 FFmpeg 处理 + UE 接收核验 + 自动撤场
     video_e2e: dict[str, Any] | None = None

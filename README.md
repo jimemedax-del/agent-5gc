@@ -7,9 +7,9 @@
 视频目标链：识别 → 引导到边缘 → 视频处理 → 保障。
 大传输目标链：识别 → 引导 → 保障。
 
-识别、引导、视频处理、原生保障四类独立功能实例已完成登记范围的部署、接口核对与真实 UE 验证；视频已在边缘处理并由业务 UE 接收，保障接口已验证原生下行预留／限速、多流共用上限、查询与撤销，见[实施方案](docs/实施方案.md#功能实例实现与验证)。现有 OAI UPF 与 10 Mbps 共享配置保持为开发底座。R3 编排新子包 `services/cnf_agent/orchestrator/` 已完成完整 Agent 四要素骨架、并发护栏与真机执行驱动（37/37 离线回归通过），并于 2026-11-26 在真实三节点集群跑通 `R3.S4`／`R3.S6` 双链全功能实网闭环（3 节点 + 4 实例实时感知 → DeepSeek 双链规划校验 → 共享锁下发双 UE 原生 QoS 策略并完成 8 秒并发真实下行实测：UE1 5.570 Mbps ≥ 5.0 Mbps、UE2 3.719 Mbps ≤ 4.0 Mbps，编排与配置核验合计 78.64 s ≤ 2 分钟 → 边缘引导＋VM3 视频处理与 UE1 下载核验通过 → 全自动逆序撤场恢复基线，见[全功能实网证据](results/20261126-r3-agent-full-chain/summary.json)）；本地运行依赖通过根目录 `.venv` 与 `services/cnf_agent/requirements.txt` 复现。本轮不代表容器化资源利用率对照、正式两关、同 UE 多业务独立保障或时延／无线 SLA 已验收。
+识别、引导、视频处理、原生保障四类独立功能实例已完成登记范围的部署、接口核对与真实 UE 验证；视频已在边缘处理并由业务 UE 接收，保障接口已验证原生下行预留／限速、多流共用上限、查询与撤销，见[实施方案](docs/实施方案.md#功能实例实现与验证)。现有 OAI UPF 与 10 Mbps 共享配置保持为开发底座。R3 编排新子包 `services/cnf_agent/orchestrator/` 已完成完整 Agent 四要素骨架、并发护栏、真机执行驱动与纯 `kubeconfig` K8s 运行态驱动（41/41 离线回归通过），并于 2026-11-26 在真实三节点集群完成两项核心实网验证：① `R3.S4`／`R3.S6` 双链全功能实网闭环（DeepSeek 双链规划校验 → 双 UE 原生下行并发实测 UE1 5.570 Mbps ≥ 5.0 / UE2 3.719 Mbps ≤ 4.0，编排核验合计 78.64 s ≤ 2 分钟 → 边缘引导＋VM3 视频处理与 UE1 接收 → 全自动逆序撤场，见[全功能实网证据](results/20261126-r3-agent-full-chain/summary.json)）；② 三类动态业务功能容器化（[infra/containers/](infra/containers/README.md)）及纯 `kubeconfig`（零 SSH 运行态）时延感知选点＋按需启停对照实验（慢节点自动迁移 `r3-video` 耗时 5.75 s / 5.73 s，三阶段混合业务周期较静态常驻平均 CPU 预留节省 51.85%、内存预留节省 50.0%、有效利用率提升 +51.85 个百分点 ≥ 10%，见[容器编排与利用率证据](results/20261126-r3-k8s-ondemand-placement/summary.json)）。正式两关、同 UE 多业务独立保障及无线／严格时延 SLA 仍记为未验收。
 
-新增四项服务目前以虚拟机 host_worker 运行，尚未完成 K8s Pod 封装；按用户 11-26 的要求，容器化暂缓。11-26 恢复原 NAT 网络并重启后，四项服务已重新启动、就绪检查通过，当前保障适配器为 `r3-assure-03`，开机自动恢复尚未配置。本次恢复与管理连接状态见实施方案，历史验收记录不替代实时检查。
+三类动态业务功能（`identify`、`steer`、`video`）已完成独立可复现 K8s 容器化并部署于 `r3-functions` 命名空间；原生保障适配器 `r3-assure-03` 按控制面常驻定位保持在 VM1 `host_worker` 运行。本地运行依赖通过根目录 `.venv` 与 `services/cnf_agent/requirements.txt` 复现。
 
 ## 开发必读
 
@@ -31,7 +31,7 @@
 | R2 Agent 设计、冻结规格与验收 | [Agent 历史与复用参考](docs/agent-development.md)；固定引用路径保留 |
 | R1／R2 安装与功能实验 | [路线历史入口](docs/03-research-roadmap.md#r1-历史里程碑与成果入口) → docs/history/，按需读取 |
 
-观测台：运行 `python scripts/start-cluster-dashboard.py`，打开 <http://127.0.0.1:8765>。智能体页后续开发，具体范围见环境文档。
+观测台：运行 `python scripts/start-cluster-dashboard.py`，打开 <http://127.0.0.1:8765>。`/#agent` 已移除旧 `kubectl-ai` 并接入 R3 编排智能体工作台（2026-11-27），详见[环境与观测台](docs/环境与观测台.md)。
 
 ## 仓库职责
 

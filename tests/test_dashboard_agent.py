@@ -1,113 +1,133 @@
-"""Regression checks for local agent forwarding, confirmation and request replay."""
-import json
-import threading
-import unittest
+"""Regression checks for R3 orchestrator Web backend, security guards, and HTTP routes."""
 from http.server import ThreadingHTTPServer
-from unittest.mock import Mock, patch
+import json
+from pathlib import Path
+import tempfile
+import threading
+import time
+import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from services.cnf_agent.dashboard_backend import Backend
 from services.cluster_dashboard.server import Store, handler
+from services.cnf_agent.orchestrator.web_backend import OrchestratorWebBackend
 
 
-class BackendTests(unittest.TestCase):
+class OrchestratorWebBackendTests(unittest.TestCase):
     def setUp(self):
-        self.backend = Backend()
-        self.backend.process = Mock()
-        self.backend.process.poll.return_value = None
-        self.backend.snapshot = Mock(return_value={'agentState': 'done', 'messages': []})
-        self.backend.request = Mock(return_value={})
+        self._tmp = tempfile.TemporaryDirectory()
+        root = Path(self._tmp.name)
+        self.backend = OrchestratorWebBackend(
+            enabled=True,
+            saved_dir=root / 'saved',
+            upload_dir=root / 'uploads',
+        )
 
-    def value(self, **fields):
-        return {'instance': self.backend.instance, 'requestId': 'a' * 32, **fields}
+    def tearDown(self):
+        self._tmp.cleanup()
 
-    def test_duplicate_send_forwards_once(self):
-        value = self.value(session='session-1', text='查询节点')
-        self.backend.mutate('send', value)
-        self.backend.mutate('send', value)
-        self.backend.request.assert_called_once_with('/api/sessions/session-1/send-message', {'q': '查询节点'}, 'POST')
+    def _wait_done(self, job_id: str, timeout: float = 10.0) -> dict:
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            job = self.backend.get_job(job_id)
+            if job['status'] != 'running':
+                return job
+            time.sleep(0.05)
+        self.fail('job did not finish in time')
 
-    def test_uncertain_send_is_never_replayed(self):
-        self.backend.request.side_effect = TimeoutError()
-        value = self.value(session='session-1', text='查询节点')
-        for _ in range(2):
-            with self.assertRaises(RuntimeError):
-                self.backend.mutate('send', value)
-        self.assertEqual(self.backend.request.call_count, 1)
+    def test_dry_run_completes_and_requires_explicit_save(self):
+        job = self.backend.start_run({
+            'messages': [
+                '为 UE1 开通边缘视频处理业务，要求下行带宽不低于 5 Mbps',
+                '为 UE2 开通核心网大传输业务，下行带宽限制在 4 Mbps 以内',
+            ],
+            'mode': 'dry_run',
+            'provider': 'rule',
+        })
+        done = self._wait_done(job['id'])
+        self.assertEqual(done['status'], 'completed')
+        self.assertTrue(done['passed'])
+        self.assertFalse(done['saved'])
+        # 未点击保存前，历史列表为空
+        self.assertEqual(self.backend.state()['saved'], [])
 
-    def test_new_request_id_cannot_duplicate_a_message_before_upstream_consumes_it(self):
-        self.backend.mutate('send', self.value(session='session-1', text='查询节点'))
-        value = dict(self.value(session='session-1', text='查询节点'), requestId='b' * 32)
+        # 显式保存后进入持久化历史
+        res = self.backend.save_job(job['id'])
+        self.assertTrue(res['saved'])
+        self.assertEqual(len(self.backend.state()['saved']), 1)
+
+        report = self.backend.get_report(job['id'])
+        self.assertTrue(report['passed'])
+        self.assertEqual(report['mode'], 'dry_run')
+
+    def test_non_business_input_is_blocked(self):
+        job = self.backend.start_run({
+            'messages': ['你是谁'],
+            'mode': 'dry_run',
+            'provider': 'rule',
+        })
+        done = self._wait_done(job['id'])
+        self.assertEqual(done['status'], 'blocked')
+        self.assertFalse(done['passed'])
+        stage2 = next(s for s in done['stages'] if s['id'] == 'plan')
+        stage3 = next(s for s in done['stages'] if s['id'] == 'execute')
+        self.assertEqual(stage2['status'], 'fail')
+        self.assertEqual(stage3['status'], 'skip')
+
+    def test_overbudget_input_is_blocked(self):
+        job = self.backend.start_run({
+            'messages': [
+                '为 UE1 开通边缘视频处理业务，下行不低于 7 Mbps',
+                '为 UE2 开通核心网大传输业务，下行不低于 5 Mbps',
+            ],
+            'mode': 'dry_run',
+            'provider': 'rule',
+        })
+        done = self._wait_done(job['id'])
+        self.assertEqual(done['status'], 'blocked')
+        self.assertFalse(done['passed'])
+
+    def test_replay_mode_blocks_live_and_k8s_mutation(self):
+        replay = OrchestratorWebBackend(enabled=False, saved_dir=Path(self._tmp.name) / 's2', upload_dir=Path(self._tmp.name) / 'u2')
         with self.assertRaises(RuntimeError):
-            self.backend.mutate('send', value)
-        self.assertEqual(self.backend.request.call_count, 1)
-
-    def test_subsequent_message_allowed_after_prior_turn_finishes(self):
-        self.backend.mutate('send', self.value(session='session-1', text='查询节点'))
-        self.backend.snapshot.return_value = {'agentState': 'done', 'messages': [
-            {'ID': 'user-1', 'Source': 'user', 'Type': 'text'},
-            {'ID': 'answer-1', 'Source': 'model', 'Type': 'text'}]}
-        self.backend.mutate('send', dict(self.value(session='session-1', text='接着查UPF'), requestId='b' * 32))
-        self.assertEqual(self.backend.request.call_count, 2)
-
-    def test_old_done_state_with_new_user_message_is_still_pending(self):
-        self.backend.mutate('send', self.value(session='session-1', text='查询节点'))
-        self.backend.snapshot.return_value = {'agentState': 'done', 'messages': [
-            {'ID': 'user-1', 'Source': 'user', 'Type': 'text'}]}
+            replay.start_run({'messages': ['UE1 视频 5 Mbps'], 'mode': 'live', 'provider': 'rule'})
         with self.assertRaises(RuntimeError):
-            self.backend.mutate('send', dict(self.value(session='session-1', text='接着查UPF'), requestId='b'*32))
-        self.assertEqual(self.backend.request.call_count, 1)
+            replay.k8s_action({'action': 'toggle_video'})
 
-    def test_request_id_content_conflict_is_rejected(self):
-        self.backend.mutate('create', self.value())
+    def test_traffic_busy_blocks_live_run(self):
+        busy_backend = OrchestratorWebBackend(
+            enabled=True,
+            traffic_busy_fn=lambda: True,
+            saved_dir=Path(self._tmp.name) / 's3',
+            upload_dir=Path(self._tmp.name) / 'u3',
+        )
+        with self.assertRaises(RuntimeError):
+            busy_backend.start_run({'messages': ['UE1 视频 5 Mbps'], 'mode': 'live', 'provider': 'rule'})
+
+    def test_video_upload_validation(self):
+        ok = self.backend.upload_video('demo.mp4', b'\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00')
+        self.assertIn('uploadId', ok)
+        self.assertEqual(ok['filename'], 'demo.mp4')
         with self.assertRaises(ValueError):
-            self.backend.mutate('send', self.value(session='session-1', text='different'))
+            self.backend.upload_video('bad.txt', b'\x00\x00\x00\x18ftypmp42')
+        with self.assertRaises(ValueError):
+            self.backend.upload_video('fake.mp4', b'not a real mp4 payload')
 
-    def test_previous_backend_instance_is_rejected(self):
-        with self.assertRaises(RuntimeError):
-            self.backend.mutate('create', dict(self.value(), instance='old'))
-        self.backend.request.assert_not_called()
-
-    def test_busy_session_rejects_message_and_delete(self):
-        self.backend.snapshot.return_value = {'agentState': 'running'}
-        for action, fields in [('send', {'text': 'test'}), ('delete', {})]:
-            with self.assertRaises(RuntimeError):
-                self.backend.mutate(action, self.value(session='session-1', **fields))
-        self.backend.request.assert_not_called()
-
-    def test_confirmation_bound_to_current_message_and_no_permanent_approval(self):
-        self.backend.pending_messages['session-1'] = set()
-        self.backend.snapshot.return_value = {'agentState': 'waiting-for-input', 'messages': [
-            {'ID': 'choice-1', 'Source': 'agent', 'Type': 'user-choice-request'}]}
-        for fields in [{'choice': 2, 'messageId': 'choice-1'}, {'choice': 1, 'messageId': 'old'}]:
-            with self.assertRaises((RuntimeError, ValueError)):
-                self.backend.mutate('choose', self.value(session='session-1', **fields))
-        self.backend.mutate('choose', self.value(session='session-1', choice=3, messageId='choice-1'))
-        self.backend.request.assert_called_once_with('/api/sessions/session-1/choose-option', {'choice': 3}, 'POST')
-        with self.assertRaises(RuntimeError):
-            self.backend.mutate('choose', dict(self.value(session='session-1', choice=1, messageId='choice-1'), requestId='b'*32))
-
-    def test_invalid_session_extra_fields_and_non_object_rejected(self):
-        for value in [[], self.value(session='../state', text='test'), self.value(command='kubectl delete')]:
-            with self.assertRaises(ValueError):
-                self.backend.mutate('send', value)
-        self.backend.request.assert_not_called()
-
-    def test_replay_cannot_start_agent(self):
-        with self.assertRaises(RuntimeError):
-            Backend(enabled=False).start()
-
-    def test_settings_never_expose_key_or_kubeconfig_in_state(self):
-        with patch.object(self.backend, 'settings', return_value={'api_key': 'private', 'kubeconfig': '/private/kube', 'model': 'test'}):
-            value = json.dumps(self.backend.state())
-        self.assertNotIn('private', value)
-        self.assertNotIn('api_key', value)
+    def test_state_never_exposes_secrets(self):
+        dumped = json.dumps(self.backend.state(), ensure_ascii=False)
+        self.assertNotIn('api_key', dumped)
+        self.assertNotIn('kubeconfig', dumped)
 
 
 class AgentHttpTests(unittest.TestCase):
     def setUp(self):
-        self.store = Store()
+        self._tmp = tempfile.TemporaryDirectory()
+        self.store = Store(source='replay', snapshot_file=None)
+        self.store.agent = OrchestratorWebBackend(
+            enabled=True,
+            saved_dir=Path(self._tmp.name) / 'saved',
+            upload_dir=Path(self._tmp.name) / 'uploads',
+        )
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), lambda *args: None)
         self.port = self.server.server_port
         self.server.RequestHandlerClass = handler(self.store, self.port)
@@ -119,29 +139,56 @@ class AgentHttpTests(unittest.TestCase):
         self.server.shutdown()
         self.server.server_close()
         self.thread.join()
+        self._tmp.cleanup()
 
-    def test_local_assets_and_binary_not_served(self):
-        for path in ['/agent.js', '/agent.css']:
+    def test_assets_served_and_legacy_kubectl_ai_gone(self):
+        for path in ['/agent.js', '/agent.css', '/api/agent/state']:
             with urlopen(self.base + path) as response:
                 self.assertEqual(response.status, 200)
-        for path in ['/bin/kubectl-ai.exe', '/.work/cluster-dashboard/agent.local.json']:
+        for path in ['/bin/kubectl-ai.exe', '/api/agent/sessions', '/api/agent/start', '/api/traffic', '/traffic.js']:
             with self.assertRaises(HTTPError) as caught:
                 urlopen(self.base + path)
             self.assertEqual(caught.exception.code, 404)
 
     def test_token_and_cross_site_validation(self):
-        for headers in [{}, {'X-Agent-Token': self.store.agent.token, 'Sec-Fetch-Site': 'cross-site'},
-                        {'X-Agent-Token': self.store.agent.token, 'Origin': 'https://outside.example'}]:
+        for headers in [
+            {},
+            {'X-Agent-Token': self.store.agent.token, 'Sec-Fetch-Site': 'cross-site', 'Content-Type': 'application/json'},
+            {'X-Agent-Token': self.store.agent.token, 'Origin': 'https://outside.example', 'Content-Type': 'application/json'},
+        ]:
             with self.assertRaises(HTTPError) as caught:
-                urlopen(Request(self.base + '/api/agent/start', data=b'{}', headers=headers))
+                urlopen(Request(self.base + '/api/agent/run', data=b'{}', headers=headers))
             self.assertEqual(caught.exception.code, 403)
 
-    def test_malformed_json_and_unknown_operation_rejected(self):
-        for path, data, status in [('start', b'[]', 400), ('start', b'{', 400), ('execute', b'{}', 404)]:
-            headers = {'X-Agent-Token': self.store.agent.token, 'Content-Type': 'application/json'}
-            with self.assertRaises(HTTPError) as caught:
-                urlopen(Request(self.base + '/api/agent/' + path, data=data, headers=headers))
-            self.assertEqual(caught.exception.code, status)
+    def test_http_dry_run_save_and_report_export(self):
+        headers = {'X-Agent-Token': self.store.agent.token, 'Content-Type': 'application/json'}
+        body = json.dumps({
+            'messages': ['为 UE1 开通边缘视频处理业务，下行不低于 5 Mbps'],
+            'mode': 'dry_run',
+            'provider': 'rule',
+        }).encode('utf-8')
+        with urlopen(Request(self.base + '/api/agent/run', data=body, headers=headers)) as resp:
+            self.assertEqual(resp.status, 202)
+            created = json.loads(resp.read().decode('utf-8'))
+
+        job_id = created['id']
+        for _ in range(50):
+            with urlopen(self.base + f'/api/agent/jobs/{job_id}') as resp:
+                job = json.loads(resp.read().decode('utf-8'))
+            if job['status'] != 'running':
+                break
+            time.sleep(0.05)
+        self.assertEqual(job['status'], 'completed')
+
+        with urlopen(Request(self.base + f'/api/agent/jobs/{job_id}/save', data=b'{}', headers=headers)) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertTrue(json.loads(resp.read().decode('utf-8'))['saved'])
+
+        with urlopen(self.base + f'/api/agent/jobs/{job_id}/report') as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn('attachment;', resp.headers.get('Content-Disposition', ''))
+            report = json.loads(resp.read().decode('utf-8'))
+            self.assertTrue(report['passed'])
 
 
 if __name__ == '__main__':

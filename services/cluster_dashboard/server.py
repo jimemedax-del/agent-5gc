@@ -9,11 +9,10 @@ import subprocess
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from .model import build
-from .traffic import Traffic
-from services.cnf_agent.dashboard_backend import Backend, SESSION_ID
+from services.cnf_agent.orchestrator.web_backend import JOB_ID_RE, MAX_VIDEO_BYTES, OrchestratorWebBackend
 
 ROOT = Path(__file__).resolve().parent
 
@@ -34,8 +33,7 @@ class Store:
         self.attempt_id = 0
         self.completed_attempt = 0
         self.started_at = dt.datetime.now(dt.timezone.utc).isoformat()
-        self.traffic = Traffic(self)
-        self.agent = Backend(enabled=source != 'replay')
+        self.agent = OrchestratorWebBackend(enabled=source != 'replay')
 
     def collect(self):
         with self.lock:
@@ -132,7 +130,12 @@ def handler(store, port):
             self.send_header('X-Content-Type-Options', 'nosniff')
             self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'")
             if download:
-                self.send_header('Content-Disposition', 'attachment; filename="'+('traffic-report.json' if download=='traffic' else 'cluster-observation.json')+'"')
+                filename = (
+                    f'agent-report-{download.removeprefix("agent:")}.json'
+                    if isinstance(download, str) and download.startswith('agent:')
+                    else 'cluster-observation.json'
+                )
+                self.send_header('Content-Disposition', 'attachment; filename="' + filename + '"')
             self.end_headers()
             self.wfile.write(body)
 
@@ -142,47 +145,29 @@ def handler(store, port):
             path = urlsplit(self.path).path
             if path == '/api/agent/state':
                 return self.send(200, store.agent.state())
-            if path == '/api/agent/sessions':
-                try:
-                    return self.send(200, {'sessions': store.agent.sessions(), 'instance': store.agent.instance})
-                except (OSError, ValueError, RuntimeError):
-                    return self.send(503, {'error': '智能体尚未连接，请先连接服务。'})
-            match = re.fullmatch(r'/api/agent/sessions/(' + SESSION_ID + r')/stream', path)
-            if match:
-                query = parse_qs(urlsplit(self.path).query)
-                try:
-                    upstream = store.agent.open_stream(match[1], query.get('instance', [''])[0])
-                except (OSError, ValueError, RuntimeError):
-                    return self.send(409, {'error': '会话连接失败，请同步服务状态后重试。'})
-                self.send_response(200)
-                self.send_header('Content-Type', 'text/event-stream; charset=utf-8')
-                self.send_header('Cache-Control', 'no-store')
-                self.send_header('X-Content-Type-Options', 'nosniff')
-                self.end_headers()
-                try:
-                    with upstream:
-                        while True:
-                            line = upstream.readline(4 * 1024 * 1024)
-                            if not line:
-                                break
-                            self.wfile.write(line)
-                            self.wfile.flush()
-                except (OSError, TimeoutError):
-                    pass
-                return
-            if path == '/api/traffic':
-                return self.send(200, store.traffic.state())
-            match = re.fullmatch(r'/api/traffic/([a-f0-9]{32})/report', path)
+            if path == '/api/agent/k8s':
+                return self.send(200, store.agent.k8s_status())
+            match = re.fullmatch(r'/api/agent/jobs/(' + JOB_ID_RE + r')', path)
             if match:
                 try:
-                    return self.send(200, store.traffic.report(match[1]), download='traffic')
-                except (ValueError, RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
-                    return self.send(503, {'error':str(exc)[:600]})
+                    return self.send(200, store.agent.get_job(match[1]))
+                except ValueError as exc:
+                    return self.send(400, {'error': str(exc)})
+                except KeyError as exc:
+                    return self.send(404, {'error': str(exc).strip("'")})
+            match = re.fullmatch(r'/api/agent/jobs/(' + JOB_ID_RE + r')/report', path)
+            if match:
+                try:
+                    return self.send(200, store.agent.get_report(match[1]), download='agent:' + match[1])
+                except ValueError as exc:
+                    return self.send(400, {'error': str(exc)})
+                except KeyError as exc:
+                    return self.send(404, {'error': str(exc).strip("'")})
             if path in ('/api/state', '/api/export'):
                 return self.send(200, store.state(), download=path == '/api/export')
             if path == '/healthz':
                 return self.send(200, {'status': 'ok', 'meaning': '页面服务存活；集群状态请查询 /api/state'})
-            allowed = {'/': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css', '/favicon.svg': 'favicon.svg', '/traffic.js':'traffic.js','/traffic.css':'traffic.css', '/agent.js': 'agent.js', '/agent.css': 'agent.css'}
+            allowed = {'/': 'index.html', '/app.js': 'app.js', '/style.css': 'style.css', '/favicon.svg': 'favicon.svg', '/agent.js': 'agent.js', '/agent.css': 'agent.css'}
             if path not in allowed:
                 return self.send(404, {'error': '资源不存在'})
             file = ROOT / 'web' / allowed[path]
@@ -194,11 +179,35 @@ def handler(store, port):
                 return self.send(403, {'error': '仅允许本机同源访问'})
             path = urlsplit(self.path).path
             if path.startswith('/api/agent/'):
-                action = path.removeprefix('/api/agent/')
-                if action not in ('start', 'create', 'send', 'choose', 'rename', 'delete'):
-                    return self.send(404, {'error': '操作不存在'})
                 if self.headers.get('Sec-Fetch-Site') not in (None, 'same-origin', 'none') or self.headers.get('X-Agent-Token') != store.agent.token:
                     return self.send(403, {'error': '请从本机观测台重新加载后操作。'})
+                if path == '/api/agent/upload-video':
+                    try:
+                        if self.headers.get('Transfer-Encoding'):
+                            raise ValueError('不支持分块上传。')
+                        length = int(self.headers.get('Content-Length', '0'))
+                        if not 1 <= length <= MAX_VIDEO_BYTES:
+                            raise ValueError('视频文件大小须在 1 字节至 20 MB 内。')
+                        self.connection.settimeout(20)
+                        raw = self.rfile.read(length)
+                        filename = unquote(self.headers.get('X-Filename', 'upload.mp4'))
+                        return self.send(200, store.agent.upload_video(filename, raw))
+                    except (ValueError, UnicodeDecodeError) as exc:
+                        return self.send(400, {'error': str(exc)[:400]})
+                    except OSError as exc:
+                        return self.send(503, {'error': str(exc)[:400]})
+                save_match = re.fullmatch(r'/api/agent/jobs/(' + JOB_ID_RE + r')/save', path)
+                if save_match:
+                    try:
+                        return self.send(200, store.agent.save_job(save_match[1]))
+                    except ValueError as exc:
+                        return self.send(400, {'error': str(exc)[:400]})
+                    except KeyError as exc:
+                        return self.send(404, {'error': str(exc).strip("'")})
+                    except RuntimeError as exc:
+                        return self.send(409, {'error': str(exc)[:400]})
+                if path not in ('/api/agent/run', '/api/agent/k8s/action'):
+                    return self.send(404, {'error': '操作不存在'})
                 try:
                     if self.headers.get('Content-Type', '').split(';')[0] != 'application/json' or self.headers.get('Transfer-Encoding'):
                         raise ValueError('此接口仅接受有限长度的 JSON 请求。')
@@ -207,43 +216,15 @@ def handler(store, port):
                         raise ValueError('请求长度必须在 1–40000 字节内。')
                     self.connection.settimeout(5)
                     value = json.loads(self.rfile.read(length))
-                    if action == 'start':
-                        if value != {}:
-                            raise ValueError('连接服务不接受额外参数。')
-                        result = store.agent.start()
-                    else:
-                        result = store.agent.mutate(action, value)
-                    return self.send(200, result)
-                except (ValueError, UnicodeDecodeError, TypeError):
-                    return self.send(400, {'error': '请求参数无效，请重新加载页面并检查输入。'})
+                    if path == '/api/agent/run':
+                        return self.send(202, store.agent.start_run(value))
+                    return self.send(200, store.agent.k8s_action(value))
+                except (ValueError, UnicodeDecodeError, TypeError) as exc:
+                    return self.send(400, {'error': str(exc)[:500]})
                 except RuntimeError as exc:
                     return self.send(409, {'error': str(exc)[:500]})
-                except (OSError, subprocess.TimeoutExpired):
-                    return self.send(503, {'error': '本机配置或连接不可用，请检查模型配置、集群与 SSH 转发。'})
-            if path.startswith('/api/traffic'):
-                if path not in ('/api/traffic/start','/api/traffic/stop'):
-                    return self.send(404, {'error':'操作不存在'})
-                if self.headers.get('Sec-Fetch-Site') not in (None,'same-origin','none') or self.headers.get('X-Traffic-Token') != store.traffic.token:
-                    return self.send(403, {'error':'请从本机观测台重新加载后操作。'})
-                try:
-                    if self.headers.get('Content-Type','').split(';')[0] != 'application/json' or self.headers.get('Transfer-Encoding'):
-                        raise ValueError('此接口仅接受有限长度的 JSON 请求。')
-                    length = int(self.headers.get('Content-Length','0'))
-                    if not 1 <= length <= 8192:
-                        raise ValueError('请求长度必须在 1–8192 字节内。')
-                    self.connection.settimeout(5)
-                    value = json.loads(self.rfile.read(length))
-                    if path.endswith('/start'):
-                        result = store.traffic.start(value)
-                    else:
-                        if not isinstance(value,dict) or set(value) != {'id'}:
-                            raise ValueError('停止操作只接受任务 ID。')
-                        result = store.traffic.stop(value['id'])
-                    return self.send(202, result)
-                except (ValueError, UnicodeDecodeError) as exc:
-                    return self.send(400, {'error':str(exc)[:600]})
-                except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
-                    return self.send(409, {'error':str(exc)[:600]})
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    return self.send(503, {'error': str(exc)[:500]})
             if path != '/api/refresh':
                 return self.send(404, {'error': '操作不存在'})
             if self.headers.get('Content-Length', '0') != '0' or self.headers.get('Transfer-Encoding'):
@@ -257,7 +238,7 @@ def handler(store, port):
 def main():
     if hasattr(sys.stdout, 'reconfigure'):
         sys.stdout.reconfigure(encoding='utf-8')
-    parser = argparse.ArgumentParser(description='CNF 集群观测与受控 TCP 流量实验；默认通过 SSH 访问 VM1')
+    parser = argparse.ArgumentParser(description='CNF 集群观测与 R3 编排智能体；默认通过 SSH 访问 VM1')
     parser.add_argument('--source', choices=['ssh', 'local', 'replay'], default='ssh')
     parser.add_argument('--ssh-host', default='free5gc-vm-1')
     parser.add_argument('--port', type=int, default=8765)
@@ -274,8 +255,6 @@ def main():
     server = ThreadingHTTPServer(('127.0.0.1', args.port), handler(store, args.port))
     thread = threading.Thread(target=store.loop, name='cluster-collector', daemon=True)
     thread.start()
-    traffic_thread = threading.Thread(target=store.traffic.loop,name='traffic-jobs',daemon=True)
-    traffic_thread.start()
     print(f'CNF 观测台 http://127.0.0.1:{args.port} · {args.source} · {args.interval}s · Ctrl+C 停止', flush=True)
     try:
         server.serve_forever(poll_interval=0.3)
@@ -284,8 +263,6 @@ def main():
     finally:
         store.stop.set()
         store.agent.close()
-        store.traffic.shutdown.set()
-        store.traffic.wake.set()
         store.wake.set()
         server.server_close()
 

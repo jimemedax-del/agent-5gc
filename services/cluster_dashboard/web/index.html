@@ -7,10 +7,8 @@
     <title>网络观测台 · CNF Observatory</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="/style.css" />
-    <link rel="stylesheet" href="/traffic.css" />
     <link rel="stylesheet" href="/agent.css" />
     <script src="/app.js" defer></script>
-    <script src="/traffic.js" defer></script>
     <script src="/agent.js" defer></script>
   </head>
   <body>
@@ -34,9 +32,6 @@
         </button>
         <button class="nav-item" data-view="topology">
           <span data-icon="network"></span>网络拓扑
-        </button>
-        <button class="nav-item" data-view="traffic">
-          <span data-icon="activity"></span>流量实验<span class="nav-live-dot" id="traffic-nav-dot" hidden></span>
         </button>
         <button class="nav-item" data-view="agent">
           <span data-icon="chip"></span>5GC智能体
@@ -318,71 +313,139 @@
             <div id="health-events"></div>
           </section>
         </section>
-        <section id="traffic-view" class="view" aria-label="流量实验">
-          <div class="traffic-intro">
-            <span class="traffic-chip"><span class="dot mint"></span>TCP · 绑定 UE 隧道</span>
-            <span>从一个明确的请求，开始一次可重复的实验。</span>
-          </div>
-          <div id="traffic-error" class="traffic-error" role="alert" hidden></div>
-          <div class="traffic-layout">
-            <section class="panel traffic-composer" aria-labelledby="traffic-config-title">
-              <header class="panel-header"><div><h2 id="traffic-config-title"><span class="section-number">01</span>配置流量</h2><p>选择用户、目的地和方向，端口与隧道地址自动解析。</p></div><span class="traffic-step">CONFIGURE</span></header>
-              <form id="traffic-form">
-                <fieldset id="traffic-config-fields">
-                  <div class="traffic-basics">
-                    <label for="traffic-environment">业务环境<select id="traffic-environment" aria-describedby="traffic-environment-note traffic-validation"><option value="cnf-agent-compose">Agent 组合链 · 当前生效路由</option></select><small id="traffic-environment-note">每个用户通过自己的入口访问当前生效后端。</small></label>
-                    <label for="traffic-duration">持续时间 <span class="traffic-unit">秒</span><input id="traffic-duration" type="number" min="10" max="300" step="1" value="30" required aria-describedby="traffic-duration-note traffic-validation"/><small id="traffic-duration-note">10–300 秒；超过 45 秒自动分段重连。</small></label>
-                  </div>
-                  <div class="traffic-label-row"><span>快速预设</span><span>点击填入，可继续编辑</span></div>
-                  <div class="traffic-presets" role="group" aria-label="流量预设">
-                    <button type="button" data-traffic-preset="single"><span class="preset-glyph">↗</span><strong>单流验证</strong><small>UE1 → 当前后端</small></button>
-                    <button type="button" data-traffic-preset="mixed"><span class="preset-glyph">⇄</span><strong>双向混合</strong><small>两用户 · 两后端</small></button>
-                    <button type="button" data-traffic-preset="four"><span class="preset-glyph">⤨</span><strong>双 UE 下载</strong><small>各自访问当前后端</small></button>
-                  </div>
-                  <div class="traffic-label-row"><span>并发流列表</span><button type="button" id="traffic-add" class="traffic-text-button">＋ 添加一条</button></div>
-                  <div id="traffic-flows"></div>
-                  <div class="traffic-budget"><div><span>目标发送速率合计</span><strong id="traffic-total">1.0 <small> / 4 Mbps</small></strong></div><div class="traffic-budget-track"><span id="traffic-budget-fill"></span></div><p>这是发送负载上限，实际吞吐以测试结果为准。</p></div>
-                </fieldset>
-                <div id="traffic-validation" class="traffic-validation" role="status"></div>
-                <div class="traffic-form-footer"><p><span data-icon="shield"></span>复用实验锁 · 同一时刻一个任务</p><button type="submit" class="button primary" id="traffic-start"><span data-icon="arrow"></span>启动实验</button></div>
-              </form>
-            </section>
-            <aside class="panel traffic-task" aria-labelledby="traffic-task-title">
-              <header class="panel-header"><div><h2 id="traffic-task-title"><span class="section-number">02</span>任务状态</h2><p>任务在 VM1 运行，关闭页面后仍会继续。</p></div><span class="traffic-service-label"><i id="traffic-service-dot" class="dot amber"></i><span id="traffic-service-text">连接中</span></span></header>
-              <div id="traffic-task-content"></div>
-            </aside>
-          </div>
-          <section class="panel traffic-results" aria-labelledby="traffic-results-title">
-            <header class="panel-header"><div><h2 id="traffic-results-title"><span class="section-number">03</span>实验记录</h2><p>保留最近 20 个已结束任务，可查看分段结果与下载报告。</p></div><span class="traffic-step">EVIDENCE</span></header>
-            <div id="traffic-history" class="traffic-history"></div>
-            <div id="traffic-result-content"></div>
-          </section>
-          <div class="traffic-footnote"><span data-icon="info"></span><p>本面板执行固定 TCP 测试，不修改部署、队列或策略。拓扑约每 15 秒更新；橙色为端点活动关联，绿色为代理计数实测。分段重连有短暂空档，结果不等同于连续连接稳定性或 QoS 保障。</p></div>
-        </section>
         <section id="agent-view" class="view" aria-label="5GC智能体">
-          <div class="agent-context panel">
-            <div class="agent-identity"><span class="agent-emblem" data-icon="chip"></span><div><strong>5GC智能体</strong><small>理解问题 · 查询现场 · 解释结果</small></div></div>
-            <div class="agent-context-item"><small>目标集群</small><strong id="agent-cluster">free5gc-3node</strong></div>
-            <div class="agent-context-item"><small>推理模型</small><strong id="agent-model">加载中</strong></div>
-            <button type="button" class="button" id="agent-connect"><span data-icon="refresh"></span>连接智能体</button>
+          <div class="agent-topbar panel">
+            <div class="agent-identity">
+              <span class="agent-emblem" data-icon="chip"></span>
+              <strong>5GC 编排智能体</strong>
+            </div>
+            <div class="agent-pills">
+              <span class="agent-pill" id="agent-model-pill"><span class="agent-dot"></span>DeepSeek 检测中</span>
+              <span class="agent-pill" id="agent-cluster-pill"><span class="agent-dot ok"></span>集群空闲</span>
+            </div>
           </div>
-          <div class="agent-layout">
-            <aside class="panel agent-sessions" aria-label="智能体会话">
-              <header><h2>我的会话</h2><button type="button" class="agent-small-button" id="agent-new">＋ 新建</button></header>
-              <div id="agent-session-list"><p class="agent-muted">连接后开始对话</p></div>
-              <div class="agent-session-note"><span data-icon="info"></span><p>刷新页面可继续当前会话。智能体服务重启后，会话历史会清空。</p></div>
-            </aside>
-            <section class="panel agent-chat" aria-label="对话工作区">
-              <header class="agent-chat-header"><div><h2 id="agent-session-title">开始一次网络对话</h2><span id="agent-status" role="status">等待连接</span></div><div class="agent-session-actions"><button type="button" class="agent-small-button" id="agent-rename">重命名</button><button type="button" class="agent-small-button" id="agent-delete">删除</button></div></header>
-              <div class="agent-messages" id="agent-messages" aria-label="对话记录" aria-live="polite">
-                <div class="agent-welcome"><span class="agent-welcome-mark" data-icon="chip"></span><span class="eyebrow">5GC智能体</span><h2>从一个问题，了解这张网</h2><p>用自然语言提问，查看真实查询过程和现场结果。</p><div class="agent-suggestions"><button type="button" data-agent-example="请实际只读查询当前集群的全部节点，列出名称、Ready状态和总数。">集群现在运行得怎么样？<small>检查三个节点的实际状态 ↗</small></button><button type="button" data-agent-example="请实际只读查询free5gc命名空间的Pod，告诉我UPF在哪个节点，是否就绪。">UPF 部署在哪里？<small>定位网元与承载节点 ↗</small></button><button type="button" data-agent-example="请实际只读查询free5gc命名空间的Pod，汇总未就绪的Pod和已有重启记录。不要修改资源。">有哪些网元需要关注？<small>核对就绪状态与重启记录 ↗</small></button></div></div>
+
+          <div class="agent-workbench">
+            <div class="agent-col-left">
+              <section class="panel agent-card" aria-label="业务需求">
+                <header class="agent-card-head">
+                  <h2>业务需求</h2>
+                  <details class="agent-engine-menu" id="agent-engine-menu">
+                    <summary>引擎：<strong id="agent-engine-label">DeepSeek</strong></summary>
+                    <div class="agent-engine-pop">
+                      <button type="button" data-agent-provider="deepseek">DeepSeek</button>
+                      <button type="button" data-agent-provider="rule">规则基线</button>
+                    </div>
+                  </details>
+                </header>
+
+                <div class="agent-mode-group" role="radiogroup" aria-label="执行方式">
+                  <button type="button" class="agent-mode-btn" data-agent-mode="plan">方案确定</button>
+                  <button type="button" class="agent-mode-btn" data-agent-mode="dry_run">离线演练</button>
+                  <button type="button" class="agent-mode-btn active" data-agent-mode="live">集群落实</button>
+                </div>
+
+                <div class="agent-presets">
+                  <button type="button" class="agent-chip" data-agent-preset="dual">双链并发</button>
+                  <button type="button" class="agent-chip" data-agent-preset="overbudget">超额拦截</button>
+                  <button type="button" class="agent-chip" data-agent-preset="video_only">边缘视频</button>
+                </div>
+
+                <label class="sr-only" for="agent-input">业务需求输入</label>
+                <textarea id="agent-input" class="agent-textarea" rows="4" maxlength="4000" placeholder="输入业务需求，例如：为 UE1 开通边缘视频处理，下行不低于 5 Mbps…">为 UE1 开通边缘视频处理业务，要求下行带宽不低于 5 Mbps；
+同时为 UE2 开通核心网大传输业务，下行带宽限制在 4 Mbps 以内。</textarea>
+
+                <div id="agent-live-opts" class="agent-live-opts">
+                  <label class="agent-check">
+                    <span>并发下行测速（8秒）</span>
+                    <input type="checkbox" id="agent-opt-iperf" checked />
+                  </label>
+                  <label class="agent-check">
+                    <span>边缘视频处理核验</span>
+                    <input type="checkbox" id="agent-opt-video" checked />
+                  </label>
+                  <div class="agent-video-src" id="agent-video-src-box">
+                    <label class="agent-radio"><input type="radio" name="agent-video-src" value="builtin" checked />内置视频样本</label>
+                    <label class="agent-radio"><input type="radio" name="agent-video-src" value="upload" />上传本地 MP4</label>
+                  </div>
+                  <div class="agent-upload-row" id="agent-upload-row" hidden>
+                    <label class="agent-small-button">
+                      选择文件
+                      <input type="file" id="agent-video-file" accept="video/mp4,.mp4" hidden />
+                    </label>
+                    <span id="agent-video-name" class="agent-muted">未选择</span>
+                  </div>
+                </div>
+
+                <div id="agent-alert" class="agent-alert" role="alert" hidden></div>
+
+                <div class="agent-actions">
+                  <button type="button" class="button primary" id="agent-run-btn"><span data-icon="arrow"></span>开始编排</button>
+                  <button type="button" class="button" id="agent-reset-btn">重置</button>
+                </div>
+              </section>
+
+              <section class="panel agent-card" aria-label="编排记录">
+                <header class="agent-card-head">
+                  <h2>编排记录</h2>
+                  <span id="agent-saved-count" class="agent-muted">0 条</span>
+                </header>
+                <div id="agent-saved-list" class="agent-saved-list">
+                  <p class="agent-muted">暂无已保存记录</p>
+                </div>
+              </section>
+            </div>
+
+            <div class="agent-col-right">
+              <section class="panel agent-card" aria-label="集群实时拓扑">
+                <header class="agent-card-head">
+                  <h2>集群实时拓扑</h2>
+                  <div class="agent-k8s-actions">
+                    <button type="button" class="agent-small-button" id="agent-k8s-toggle">边缘视频处理 休眠/唤醒</button>
+                    <button type="button" class="agent-small-button" id="agent-k8s-migrate">边缘视频处理 迁移节点</button>
+                  </div>
+                </header>
+                <div class="agent-topo-wrap">
+                  <canvas id="agent-topo-canvas" width="760" height="330"></canvas>
+                  <span class="agent-topo-badge" id="agent-topo-phase">集群空闲</span>
+                  <div class="agent-topo-legend">
+                    <div class="agent-legend-items">
+                      <span><i class="dot-base"></i>基础网元</span>
+                      <span><i class="dot-nf"></i>网络功能</span>
+                    </div>
+                    <span id="agent-topo-util" class="agent-mono">功能 CPU 预留 450m · 节省 0%</span>
+                  </div>
+                </div>
+                <div id="agent-k8s-note" class="agent-k8s-note" hidden></div>
+              </section>
+
+              <section class="panel agent-card" aria-label="编排过程">
+                <header class="agent-card-head">
+                  <h2>编排过程</h2>
+                  <div class="agent-stage-tools">
+                    <span id="agent-elapsed" class="agent-elapsed">总耗时：—</span>
+                    <button type="button" class="agent-small-button" id="agent-toggle-all">全部展开 / 折叠</button>
+                  </div>
+                </header>
+                <div id="agent-stages" class="agent-stages"></div>
+              </section>
+            </div>
+          </div>
+
+          <dialog id="agent-finish-dialog" class="agent-dialog">
+            <div class="agent-dialog-body">
+              <div class="agent-dialog-head">
+                <span id="agent-modal-badge" class="agent-badge ok">已通过</span>
+                <h2 id="agent-modal-title">编排已完成</h2>
               </div>
-              <div id="agent-alert" class="agent-alert" role="alert" hidden></div>
-              <form class="agent-composer" id="agent-form"><label class="sr-only" for="agent-input">向5GC智能体提问</label><textarea id="agent-input" rows="3" maxlength="8000" placeholder="描述你想查询的问题，例如：检查核心网的运行状态……" disabled></textarea><div class="agent-composer-footer"><span>Enter 发送 · Shift + Enter 换行</span><button class="button primary" type="submit" id="agent-send" disabled><span data-icon="arrow"></span>发送</button></div></form>
-            </section>
-          </div>
-          <div class="agent-scope"><span data-icon="shield"></span><p>当前接入 kubectl-ai 集群工具，修改操作按需确认。CNF 规划、带宽事务和测量反馈工具仍待接入。集群状态与业务 QoS 分别验证。</p></div>
-          <dialog id="agent-dialog" class="agent-dialog"><form method="dialog"><h2 id="agent-dialog-title">编辑会话</h2><p id="agent-dialog-description"></p><label for="agent-dialog-name" class="sr-only">会话名称</label><input id="agent-dialog-name" maxlength="80"/><div><button class="button" value="cancel">取消</button><button class="button primary" id="agent-dialog-confirm" value="confirm">确认</button></div></form></dialog>
+              <div id="agent-modal-summary" class="agent-modal-summary"></div>
+              <div class="agent-dialog-actions">
+                <button type="button" class="button" id="agent-modal-close">关闭</button>
+                <button type="button" class="button" id="agent-modal-export">导出 JSON</button>
+                <button type="button" class="button primary" id="agent-modal-save">保存记录</button>
+              </div>
+            </div>
+          </dialog>
         </section>
         <section id="guide-view" class="view" aria-label="系统导览">
           <div class="guide-hero panel">
