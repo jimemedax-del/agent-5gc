@@ -594,8 +594,8 @@ class DeepSeekPlanner:
             client = OpenAI(
                 api_key=settings.api_key.get_secret_value(),
                 base_url=settings.base_url,
-                timeout=settings.timeout_seconds,
-                max_retries=0,
+                timeout=max(settings.timeout_seconds, 60.0),
+                max_retries=1,
             )
         self.client = client
 
@@ -642,6 +642,14 @@ class DeepSeekPlanner:
             'observation': obs_view,
         }
 
+    @staticmethod
+    def _strip_json_fences(raw: str) -> str:
+        text = raw.strip()
+        if text.startswith('```'):
+            text = re.sub(r'^```[a-zA-Z0-9_-]*\s*', '', text)
+            text = re.sub(r'\s*```$', '', text)
+        return text.strip()
+
     def propose(
         self,
         model_input: ModelInput,
@@ -650,18 +658,39 @@ class DeepSeekPlanner:
         user_payload: dict[str, Any] = {'model_input': self._compact_model_input(model_input)}
         if repair_feedback:
             user_payload['repair_feedback'] = [i.model_dump(mode='json') for i in repair_feedback]
-        response = self.client.chat.completions.create(
-            model=self.settings.model,
-            messages=[
-                {'role': 'system', 'content': self.prompt_text},
-                {'role': 'user', 'content': json.dumps(user_payload, ensure_ascii=False)},
-            ],
-            response_format={'type': 'json_object'},
-            max_tokens=max(self.settings.max_output_tokens, 8192),
-            stream=False,
-        )
-        choice = response.choices[0]
-        content = (choice.message.content or '').strip()
-        if not content:
-            raise ValueError(f'DeepSeek 返回空正文（finish_reason={getattr(choice, "finish_reason", None)}）')
-        return ModelOutput.model_validate_json(content)
+        messages: list[dict[str, str]] = [
+            {'role': 'system', 'content': self.prompt_text},
+            {'role': 'user', 'content': json.dumps(user_payload, ensure_ascii=False)},
+        ]
+        last_err: Exception | None = None
+        for attempt in range(2):
+            response = self.client.chat.completions.create(
+                model=self.settings.model,
+                messages=messages,
+                response_format={'type': 'json_object'},
+                max_tokens=max(self.settings.max_output_tokens, 8192),
+                stream=False,
+            )
+            choice = response.choices[0]
+            content = self._strip_json_fences(choice.message.content or '')
+            if not content:
+                last_err = ValueError(f'DeepSeek 返回空正文（finish_reason={getattr(choice, "finish_reason", None)}）')
+                continue
+            try:
+                return ModelOutput.model_validate_json(content)
+            except Exception as exc:
+                last_err = exc
+                if attempt == 0:
+                    messages.append({'role': 'assistant', 'content': content})
+                    messages.append({
+                        'role': 'user',
+                        'content': (
+                            '你刚才输出的 JSON 未通过 r3-model-output-v1 Schema 校验，请严格根据以下错误修正后仅重新输出合法 JSON'
+                            '（特别注意 unresolved 每项必须含 key 且 kind 只能是 clarify/unsupported/deferred）：\n'
+                            + str(exc)[:1200]
+                        ),
+                    })
+                    continue
+                raise
+        assert last_err is not None
+        raise last_err

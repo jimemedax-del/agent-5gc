@@ -36,6 +36,10 @@
     videoNode: "ran-test",
     cpuReservedM: 450,
     cpuSavedPct: 0,
+    functions: {},
+    metrics: {},
+    selectedKey: null,
+    hits: [],
     t: 0,
   };
 
@@ -171,6 +175,7 @@
     topo.phase = job.phase || "idle";
     topo.targetLoad = Number(job.topoLoad || 0);
     topo.dualFlow = Boolean(job.dualFlow);
+    topo.metrics = job.topoMetrics || {};
 
     const phaseText = {
       idle: "集群空闲",
@@ -243,6 +248,7 @@
       topo.videoNode = st.videoNode || "ran-test";
       topo.cpuReservedM = st.cpuReservedM ?? 450;
       topo.cpuSavedPct = st.cpuSavedPct ?? 0;
+      topo.functions = st.functions || {};
       updateUtilLabel();
     } catch (_) {
       // 集群不可达时保持默认显示，不阻断页面
@@ -363,6 +369,154 @@
     }
   }
 
+  function drawLinkPill(x, y, text, color) {
+    ctx.save();
+    ctx.font = '600 10px ui-monospace, SFMono-Regular, Consolas, monospace';
+    const w = ctx.measureText(text).width + 12;
+    const h = 18;
+    ctx.beginPath();
+    ctx.roundRect(x - w / 2, y - h / 2, w, h, 9);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.94)";
+    ctx.fill();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = color;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, x, y + 0.5);
+    ctx.restore();
+  }
+
+  function podReady(comp) {
+    const pods = window.data?.pods;
+    if (!Array.isArray(pods) || !pods.length) return true;
+    const matched = pods.filter((p) => p.component === comp);
+    return !matched.length || matched.every((p) => p.ready);
+  }
+
+  function nodeReady(name) {
+    const nodes = window.data?.nodes;
+    if (!Array.isArray(nodes) || !nodes.length) return true;
+    const n = nodes.find((item) => item.name === name);
+    return !n || n.ready;
+  }
+
+  function fnReady(key) {
+    const fn = topo.functions?.[key];
+    if (!fn) return true;
+    return Boolean(fn.ready);
+  }
+
+  function showNodePopup(key) {
+    const pop = $("#agent-node-pop");
+    if (!pop) return;
+    if (!key) {
+      topo.selectedKey = null;
+      pop.hidden = true;
+      return;
+    }
+    topo.selectedKey = key;
+    const pods = Array.isArray(window.data?.pods) ? window.data.pods : [];
+    const byComp = (c) => pods.find((p) => p.component === c);
+    const fn = (k) => topo.functions?.[k];
+    const infoMap = {
+      "5gc": () => {
+        const cps = pods.filter((p) => ["AMF", "SMF", "PCF", "NRF", "AUSF"].includes(p.component));
+        const ok = cps.filter((p) => p.ready).length;
+        return {
+          title: "5GC 控制面",
+          rows: [
+            "类别：基础网元",
+            "节点：VM1 核心节点",
+            `状态：${cps.length ? `${ok}/${cps.length} 核心网元就绪` : "就绪"}`,
+          ],
+        };
+      },
+      upf: () => {
+        const p = byComp("UPF");
+        return {
+          title: "UPF 用户面",
+          rows: [
+            "类别：基础网元（原生 QoS 底座）",
+            "节点：VM2 用户面节点",
+            `状态：${p ? (p.ready ? "就绪" : "异常") : "就绪"} · 共享下行 10.0 Mbps`,
+            `当前负载：${(topo.upfLoad * 10).toFixed(1)} / 10.0 Mbps`,
+          ],
+        };
+      },
+      gnb: () => {
+        const p = byComp("gNB");
+        return {
+          title: "gNB 无线接入",
+          rows: ["类别：基础网元", "节点：VM3 边缘节点", `状态：${p ? (p.ready ? "就绪" : "异常") : "就绪"}`],
+        };
+      },
+      ue1: () => {
+        const p = byComp("UE1");
+        const ip = p?.telemetry?.interfaces?.[0]?.addresses?.[0] || "10.60.0.x";
+        const rate = topo.metrics?.ue1Mbps != null ? `${topo.metrics.ue1Mbps.toFixed(2)} Mbps` : "暂无实测";
+        return {
+          title: "UE1 终端",
+          rows: ["类别：基础网元", "节点：VM3 边缘节点", `隧道地址：${ip}`, `最近下行实测：${rate}`],
+        };
+      },
+      ue2: () => {
+        const p = byComp("UE2");
+        const ip = p?.telemetry?.interfaces?.[0]?.addresses?.[0] || "10.60.0.x";
+        const rate = topo.metrics?.ue2Mbps != null ? `${topo.metrics.ue2Mbps.toFixed(2)} Mbps` : "暂无实测";
+        return {
+          title: "UE2 终端",
+          rows: ["类别：基础网元", "节点：VM3 边缘节点", `隧道地址：${ip}`, `最近下行实测：${rate}`],
+        };
+      },
+      identify: () => {
+        const f = fn("identify");
+        return {
+          title: "流量识别",
+          rows: [
+            "类别：网络功能（容器化）",
+            `节点：${f?.nodeName === "ran-test" ? "VM3 边缘节点" : "VM1 核心节点"}`,
+            `状态：${f ? `${f.readyReplicas}/${f.desiredReplicas} ${f.ready ? "运行中" : "未就绪"}` : "就绪"}`,
+            `配额：${f ? `${f.cpuRequestM}m CPU / ${f.memRequestMi}Mi` : "100m CPU / 64Mi"}`,
+          ],
+        };
+      },
+      steer: () => {
+        const f = fn("steer");
+        return {
+          title: "业务引导",
+          rows: [
+            "类别：网络功能（容器化）",
+            `节点：${f?.nodeName === "ran-test" ? "VM3 边缘节点" : "VM1 核心节点"}`,
+            `状态：${f ? `${f.readyReplicas}/${f.desiredReplicas} ${f.ready ? "运行中" : "未就绪"}` : "就绪"}`,
+            `配额：${f ? `${f.cpuRequestM}m CPU / ${f.memRequestMi}Mi` : "100m CPU / 64Mi"}`,
+          ],
+        };
+      },
+      assure: () => ({
+        title: "原生保障",
+        rows: ["类别：网络功能（控制面常驻）", "节点：VM1 核心节点", "控制路径：PCF → SMF → PFCP → UPF"],
+      }),
+      video: () => {
+        const f = fn("video_process");
+        const nodeText = topo.videoNode === "lhm-virtual-machine" ? "VM1 核心节点" : "VM3 边缘节点";
+        return {
+          title: "边缘视频处理",
+          rows: [
+            "类别：网络功能（支持休眠与迁移）",
+            `当前节点：${topo.videoActive ? nodeText : "已休眠释放"}`,
+            `状态：${topo.videoActive ? "1/1 运行中" : "0/0 休眠"}`,
+            `配额：${f ? `${f.cpuRequestM}m CPU / ${f.memRequestMi}Mi` : "250m CPU / 128Mi"}`,
+          ],
+        };
+      },
+    };
+    const dataObj = (infoMap[key] || (() => ({ title: key, rows: [] })))();
+    pop.innerHTML = `<div class="agent-node-pop-head"><strong>${esc(dataObj.title)}</strong><button type="button" class="agent-node-pop-close" aria-label="关闭">×</button></div><div class="agent-node-pop-rows">${dataObj.rows.map((r) => `<div>${esc(r)}</div>`).join("")}</div>`;
+    pop.hidden = false;
+  }
+
   function renderTopoFrame() {
     if (ctx && canvas && canvas.offsetParent !== null) {
       const dpr = window.devicePixelRatio || 1;
@@ -380,11 +534,12 @@
         topo.t += 0.018;
         topo.videoAlpha += ((topo.videoActive ? 1 : 0.38) - topo.videoAlpha) * 0.14;
         topo.upfLoad += (topo.targetLoad - topo.upfLoad) * 0.08;
+        topo.hits = [];
 
         const cy = h * 0.48;
-        const vm1 = { x: w * 0.20, y: cy, r: Math.min(w * 0.145, 94) };
-        const vm2 = { x: w * 0.50, y: cy, r: Math.min(w * 0.112, 72) };
-        const vm3 = { x: w * 0.80, y: cy, r: Math.min(w * 0.145, 94) };
+        const vm1 = { x: w * 0.20, y: cy, r: Math.min(w * 0.145, 94), name: "lhm-virtual-machine" };
+        const vm2 = { x: w * 0.50, y: cy, r: Math.min(w * 0.112, 72), name: "worker-upf" };
+        const vm3 = { x: w * 0.80, y: cy, r: Math.min(w * 0.145, 94), name: "ran-test" };
 
         drawCurve(vm1.x + vm1.r, vm1.y, vm2.x - vm2.r, vm2.y, 0, "#d4dce8", 1.8, false);
         drawCurve(vm2.x + vm2.r, vm2.y, vm3.x - vm3.r, vm3.y, 0, "#d4dce8", 1.8, false);
@@ -399,6 +554,7 @@
           { n: vm2, title: "VM2 用户面节点" },
           { n: vm3, title: "VM3 边缘节点" },
         ].forEach(({ n, title }) => {
+          const ok = nodeReady(n.name);
           if (topo.phase === "perceive") {
             const p = (topo.t * 0.9) % 1;
             ctx.save();
@@ -413,32 +569,39 @@
           ctx.save();
           ctx.beginPath();
           ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
-          ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
+          ctx.fillStyle = ok ? "rgba(255, 255, 255, 0.55)" : "rgba(219, 93, 100, 0.08)";
           ctx.fill();
           ctx.setLineDash([5, 5]);
           ctx.lineWidth = 1.4;
-          ctx.strokeStyle = "#cbd5e1";
+          ctx.strokeStyle = ok ? "#cbd5e1" : ERR_COL;
           ctx.stroke();
           ctx.restore();
 
-          ctx.fillStyle = "#1d2d46";
+          ctx.fillStyle = ok ? "#1d2d46" : ERR_COL;
           ctx.font = '600 11.5px "Segoe UI", "Microsoft YaHei", sans-serif';
           ctx.textAlign = "center";
-          ctx.fillText(title, n.x, n.y - n.r - 11);
+          ctx.fillText(ok ? title : `${title}（异常）`, n.x, n.y - n.r - 11);
         });
+
+        const addOrb = (key, x, y, r, color, label, sub, dashed = false, alpha = 1) => {
+          topo.hits.push({ key, x, y, r });
+          drawOrb(x, y, r, color, label, sub, dashed, alpha);
+        };
 
         const p5gc = { x: vm1.x - vm1.r * 0.38, y: vm1.y - vm1.r * 0.34 };
         const pId = { x: vm1.x + vm1.r * 0.38, y: vm1.y - vm1.r * 0.34 };
         const pStr = { x: vm1.x + vm1.r * 0.38, y: vm1.y + vm1.r * 0.36 };
         const pAsr = { x: vm1.x - vm1.r * 0.38, y: vm1.y + vm1.r * 0.36 };
-        drawOrb(p5gc.x, p5gc.y, 24, BASE_COL, "5GC", "控制面");
-        drawOrb(pId.x, pId.y, 22, NF_COL, "流量识别", "");
-        drawOrb(pStr.x, pStr.y, 22, NF_COL, "业务引导", "");
-        drawOrb(pAsr.x, pAsr.y, 22, NF_COL, "原生保障", "");
+        const cpOk = podReady("AMF") && podReady("SMF") && podReady("PCF");
+        addOrb("5gc", p5gc.x, p5gc.y, 24, cpOk ? BASE_COL : ERR_COL, "5GC", cpOk ? "控制面" : "异常");
+        addOrb("identify", pId.x, pId.y, 22, fnReady("identify") ? NF_COL : ERR_COL, "流量识别", "");
+        addOrb("steer", pStr.x, pStr.y, 22, fnReady("steer") ? NF_COL : ERR_COL, "业务引导", "");
+        addOrb("assure", pAsr.x, pAsr.y, 22, NF_COL, "原生保障", "");
 
         const upfR = 34;
         const blocked = topo.phase === "blocked";
-        drawOrb(vm2.x, vm2.y, upfR, blocked ? ERR_COL : BASE_COL, "UPF", `${(topo.upfLoad * 10).toFixed(1)}/10M`);
+        const upfOk = podReady("UPF");
+        addOrb("upf", vm2.x, vm2.y, upfR, blocked || !upfOk ? ERR_COL : BASE_COL, "UPF", `${(topo.upfLoad * 10).toFixed(1)}/10M`);
         ctx.save();
         ctx.beginPath();
         ctx.arc(vm2.x, vm2.y, upfR + 8, 0, Math.PI * 2);
@@ -459,13 +622,14 @@
         const pGnb = { x: vm3.x + vm3.r * 0.38, y: vm3.y - vm3.r * 0.34 };
         const pUe1 = { x: vm3.x + vm3.r * 0.38, y: vm3.y + vm3.r * 0.36 };
         const pUe2 = { x: vm3.x - vm3.r * 0.25, y: vm3.y + vm3.r * 0.46 };
-        drawOrb(pGnb.x, pGnb.y, 21, BASE_COL, "gNB", "");
-        drawOrb(pUe1.x, pUe1.y, 19, BASE_COL, "UE1", "");
-        drawOrb(pUe2.x, pUe2.y, 19, BASE_COL, "UE2", "");
+        addOrb("gnb", pGnb.x, pGnb.y, 21, podReady("gNB") ? BASE_COL : ERR_COL, "gNB", "");
+        addOrb("ue1", pUe1.x, pUe1.y, 19, podReady("UE1") ? BASE_COL : ERR_COL, "UE1", "");
+        addOrb("ue2", pUe2.x, pUe2.y, 19, podReady("UE2") ? BASE_COL : ERR_COL, "UE2", "");
 
         const vx = topo.videoNode === "lhm-virtual-machine" ? vm1.x : vm3.x - vm3.r * 0.36;
         const vy = topo.videoNode === "lhm-virtual-machine" ? vm1.y : vm3.y - vm3.r * 0.26;
-        drawOrb(
+        addOrb(
+          "video",
           vx,
           vy,
           25,
@@ -476,24 +640,60 @@
           topo.videoAlpha,
         );
 
-        if (topo.phase === "execute" || topo.phase === "measure") {
-          const f1 = (topo.t * 0.72) % 1;
-          const f2 = (topo.t * 0.72 + 0.5) % 1;
+        const showFlow = topo.phase === "execute" || topo.phase === "measure";
+        const hasUe1Rate = topo.metrics?.ue1Mbps != null;
+        const hasUe2Rate = topo.metrics?.ue2Mbps != null;
+
+        if (showFlow || hasUe1Rate) {
           drawCurve(pStr.x, pStr.y, vm2.x, vm2.y, -44, NF_COL, 1.8, true);
           drawCurve(vm2.x, vm2.y, vx, vy, -44, NF_COL, 1.8, true);
-          drawPacket(pStr.x, pStr.y, vm2.x, vm2.y, -44, f1, NF_COL);
-          drawPacket(vm2.x, vm2.y, vx, vy, -44, f2, NF_COL);
-          if (topo.dualFlow) {
-            drawCurve(p5gc.x, p5gc.y, vm2.x, vm2.y, 46, BASE_COL, 1.8, true);
-            drawCurve(vm2.x, vm2.y, pUe2.x, pUe2.y, 46, BASE_COL, 1.8, true);
+          if (showFlow) {
+            const f1 = (topo.t * 0.72) % 1;
+            const f2 = (topo.t * 0.72 + 0.5) % 1;
+            drawPacket(pStr.x, pStr.y, vm2.x, vm2.y, -44, f1, NF_COL);
+            drawPacket(vm2.x, vm2.y, vx, vy, -44, f2, NF_COL);
+          }
+          if (hasUe1Rate) {
+            drawLinkPill((vm2.x + vx) / 2, (vm2.y + vy) / 2 - 28, `UE1 ${topo.metrics.ue1Mbps.toFixed(2)} Mbps`, NF_COL);
+          }
+        }
+        if ((showFlow && topo.dualFlow) || hasUe2Rate) {
+          drawCurve(p5gc.x, p5gc.y, vm2.x, vm2.y, 46, BASE_COL, 1.8, true);
+          drawCurve(vm2.x, vm2.y, pUe2.x, pUe2.y, 46, BASE_COL, 1.8, true);
+          if (showFlow) {
+            const f1 = (topo.t * 0.72) % 1;
+            const f2 = (topo.t * 0.72 + 0.5) % 1;
             drawPacket(p5gc.x, p5gc.y, vm2.x, vm2.y, 46, f2, BASE_COL);
             drawPacket(vm2.x, vm2.y, pUe2.x, pUe2.y, 46, f1, BASE_COL);
+          }
+          if (hasUe2Rate) {
+            drawLinkPill((vm2.x + pUe2.x) / 2, (vm2.y + pUe2.y) / 2 + 26, `UE2 ${topo.metrics.ue2Mbps.toFixed(2)} Mbps`, BASE_COL);
           }
         }
       }
     }
     requestAnimationFrame(renderTopoFrame);
   }
+
+  canvas?.addEventListener("mousemove", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const hit = topo.hits.find((h) => Math.hypot(mx - h.x, my - h.y) <= h.r + 3);
+    canvas.style.cursor = hit ? "pointer" : "default";
+  });
+
+  canvas?.addEventListener("click", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const hit = topo.hits.find((h) => Math.hypot(mx - h.x, my - h.y) <= h.r + 3);
+    showNodePopup(hit ? hit.key : null);
+  });
+
+  $("#agent-node-pop")?.addEventListener("click", (e) => {
+    if (e.target.closest(".agent-node-pop-close")) showNodePopup(null);
+  });
 
   // ========= 事件绑定 =========
   $$("[data-agent-mode]").forEach((btn) => {
@@ -636,7 +836,9 @@
         topo.videoNode = res.k8s.videoNode || "ran-test";
         topo.cpuReservedM = res.k8s.cpuReservedM ?? 450;
         topo.cpuSavedPct = res.k8s.cpuSavedPct ?? 0;
+        topo.functions = res.k8s.functions || topo.functions;
         updateUtilLabel();
+        if (topo.selectedKey) showNodePopup(topo.selectedKey);
       }
       showK8sNote(res.message || "操作已完成");
     } catch (err) {

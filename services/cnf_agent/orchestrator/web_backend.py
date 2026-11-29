@@ -469,6 +469,7 @@ class OrchestratorWebBackend:
                 'passed': None,
                 'phase': 'perceive',
                 'topoLoad': 0.0,
+                'topoMetrics': {},
                 'dualFlow': len(messages) > 1 or ('UE2' in ' '.join(messages).upper()),
                 'stages': _blank_stages(),
                 'elapsedMs': None,
@@ -821,13 +822,21 @@ class OrchestratorWebBackend:
 
         meas_items: list[str] = []
         meas_parts: list[str] = []
+        topo_metrics: dict[str, float] = {}
         for m in live_exec.get('measurements') or []:
             slot = str(m.get('slot', '')).upper()
             mbps = m.get('received_mbps')
             conc = '达标' if m.get('conclusion') == 'met' else str(m.get('conclusion', '待确认'))
             if mbps is not None:
+                val = round(float(mbps), 2)
                 meas_items.append(f'{slot} 下行实测：{float(mbps):.3f} Mbps（{conc}）')
-                meas_parts.append(f'{slot} {float(mbps):.2f} Mbps')
+                meas_parts.append(f'{slot} {val:.2f} Mbps')
+                if slot == 'UE1':
+                    topo_metrics['ue1Mbps'] = val
+                elif slot == 'UE2':
+                    topo_metrics['ue2Mbps'] = val
+        with self.lock:
+            self.jobs[job_id]['topoMetrics'] = topo_metrics
         video_e2e = summary.get('video_e2e')
         if video_e2e is not None:
             v_ok = bool(video_e2e.get('passed'))
@@ -871,7 +880,11 @@ class OrchestratorWebBackend:
 
     def k8s_status(self) -> dict[str, Any]:
         if not self.enabled:
-            return {'available': False, 'reason': '回放模式不可连接集群', 'videoActive': True, 'videoNode': 'ran-test', 'cpuReservedM': 450, 'cpuSavedPct': 0.0}
+            return {
+                'available': False, 'reason': '回放模式不可连接集群',
+                'videoActive': True, 'videoNode': 'ran-test',
+                'cpuReservedM': 450, 'cpuSavedPct': 0.0, 'functions': {},
+            }
         try:
             driver = self._k8s_driver()
             statuses = driver.get_all_function_statuses()
@@ -884,12 +897,25 @@ class OrchestratorWebBackend:
                 + (250 if vid and vid.ready_replicas > 0 else 0)
             )
             saved_pct = round((450 - cpu_m) / 450 * 100.0, 1)
+            fn_map = {}
+            for k, st in statuses.items():
+                fn_map[k] = {
+                    'ready': st.ready_replicas > 0,
+                    'readyReplicas': st.ready_replicas,
+                    'desiredReplicas': st.desired_replicas,
+                    'nodeName': st.node_name,
+                    'podName': st.pod_name,
+                    'phase': st.phase,
+                    'cpuRequestM': st.cpu_request_m,
+                    'memRequestMi': st.mem_request_mi,
+                }
             return {
                 'available': True,
                 'videoActive': bool(vid and vid.ready_replicas > 0),
                 'videoNode': (vid.node_name if vid and vid.node_name else 'ran-test'),
                 'cpuReservedM': cpu_m,
                 'cpuSavedPct': saved_pct,
+                'functions': fn_map,
             }
         except Exception as exc:
             return {
@@ -899,6 +925,7 @@ class OrchestratorWebBackend:
                 'videoNode': 'ran-test',
                 'cpuReservedM': 450,
                 'cpuSavedPct': 0.0,
+                'functions': {},
             }
 
     def k8s_action(self, payload: dict[str, Any]) -> dict[str, Any]:

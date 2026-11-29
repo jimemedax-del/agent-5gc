@@ -156,7 +156,7 @@ function switchView(name) {
     e.classList.toggle("active", e.dataset.view === name),
   );
   const titles = {
-    agent: ["5GC 编排智能体", "自然语言驱动网络功能编排、安全校验与集群落实。", "5GC智能体"],
+    agent: ["5GC 编排智能体", "自然语言驱动网络功能编排、安全校验与集群落实。", "编排智能体"],
     overview: [
       "把网络，看清楚",
       "从终端接入到核心与边缘，每一个节点、每一段连接，尽在此处。",
@@ -455,7 +455,27 @@ function businessMap(prefix, space = "cnf-agent-compose", compact = false) {
     if (p)
       out += `<g class="graph-click" role="button" tabindex="0" data-detail="${esc(p.id)}" aria-label="查看 ${comp}"><rect x="${232 + i * 90}" y="${stripY + 23}" width="73" height="16" rx="3" fill="#fff" stroke="#e6ebf3"/><circle cx="${240 + i * 90}" cy="${stripY + 31}" r="2" fill="${p.ready ? "#78b8a8" : "#cf8c8c"}"/><text x="${250 + i * 90}" y="${stripY + 34}" class="graph-label" font-size="8">${comp}</text></g>`;
   });
-  out += `<text x="770" y="${height - 24}" class="graph-muted" font-size="8">橙色：端点活动关联 · 绿色：代理实测</text></svg>`;
+  const r3Pods = data.pods.filter((p) => p.namespace === "r3-functions");
+  if (r3Pods.length) {
+    const r3Specs = [
+      { key: "r3-identify", label: "流量识别" },
+      { key: "r3-steer", label: "业务引导" },
+      { key: "r3-video", label: "边缘视频" },
+    ];
+    out += `<rect x="724" y="${stripY}" width="346" height="44" rx="8" fill="#eaf8f6" stroke="#cdeae6"/><text x="738" y="${stripY + 17}" class="graph-muted" font-size="8">R3 NETWORK FUNCTIONS / 点击查看容器详情</text>`;
+    r3Specs.forEach((sp, i) => {
+      const p = r3Pods.find((item) => item.name.startsWith(sp.key));
+      const x = 738 + i * 108;
+      if (p) {
+        out += `<g class="graph-click" role="button" tabindex="0" data-detail="${esc(p.id)}" aria-label="查看 ${sp.label}"><rect x="${x}" y="${stripY + 23}" width="98" height="16" rx="3" fill="#fff" stroke="#bfe3de"/><circle cx="${x + 9}" cy="${stripY + 31}" r="2.2" fill="${p.ready ? "#1ca8a8" : "#cf8c8c"}"/><text x="${x + 18}" y="${stripY + 34}" class="graph-label" font-size="8">${sp.label}</text></g>`;
+      } else {
+        out += `<g aria-label="${sp.label} 休眠"><rect x="${x}" y="${stripY + 23}" width="98" height="16" rx="3" fill="#fff" stroke="#e2e8f0" stroke-dasharray="3 2"/><circle cx="${x + 9}" cy="${stripY + 31}" r="2.2" fill="#94a3b8"/><text x="${x + 18}" y="${stripY + 34}" class="graph-muted" font-size="8">${sp.label}·休眠</text></g>`;
+      }
+    });
+  } else {
+    out += `<text x="770" y="${height - 24}" class="graph-muted" font-size="8">橙色：端点活动关联 · 绿色：代理实测</text>`;
+  }
+  out += `</svg>`;
   return out;
 }
 
