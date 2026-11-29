@@ -31,7 +31,7 @@
 | R2 Agent 设计、冻结规格与验收 | [Agent 历史与复用参考](docs/agent-development.md)；固定引用路径保留 |
 | R1／R2 安装与功能实验 | [路线历史入口](docs/03-research-roadmap.md#r1-历史里程碑与成果入口) → docs/history/，按需读取 |
 
-观测台：运行 `python scripts/start-cluster-dashboard.py`，打开 <http://127.0.0.1:8765>。`/#agent` 已移除旧 `kubectl-ai` 并接入 R3 编排智能体工作台（2026-11-27），详见[环境与观测台](docs/环境与观测台.md)。
+观测台：Windows 下双击根目录的 [启动客户端.cmd](启动客户端.cmd)，自动启动后台服务并在默认浏览器进入 <http://127.0.0.1:8765/#agent>；已运行时复用现有服务。也可运行 `python scripts/start-cluster-dashboard.py`，手动打开 <http://127.0.0.1:8765>。`/#agent` 已移除旧 `kubectl-ai` 并接入 R3 编排智能体工作台（2026-11-27），详见[环境与观测台](docs/环境与观测台.md)。
 
 ## 仓库职责
 
