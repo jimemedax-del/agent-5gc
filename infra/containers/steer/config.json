@@ -23,7 +23,11 @@
       "192.168.244.0/24",
       "127.0.0.1/32"
     ],
-    "allowed_ports": [18781, 18782, 30782],
+    "allowed_ports": [
+      18781,
+      18782,
+      30782
+    ],
     "max_body_bytes": 16777216
   },
   "resources": {
@@ -37,17 +41,19 @@
     }
   },
   "source_files": [
-    "services/cnf_agent/__init__.py",
-    "services/cnf_agent/runtime/__init__.py",
-    "services/cnf_agent/runtime/traffic_capture.py",
-    "services/cnf_agent/runtime/function_instance.py",
-    "services/cnf_agent/runtime/function_host.py",
-    "services/cnf_agent/runtime/function_json.py",
-    "services/cnf_agent/runtime/function_mutations.py",
-    "services/cnf_agent/runtime/http_traffic_candidate.py",
-    "services/cnf_agent/runtime/http_steering.py",
-    "services/cnf_agent/runtime/steer_function.py",
-    "services/cnf_agent/runtime/steer_profile.py",
-    "services/cnf_agent/runtime/steer_instance.py"
+    "services/cnf_functions/__init__.py",
+    "services/cnf_functions/common/__init__.py",
+    "services/cnf_functions/common/function_host.py",
+    "services/cnf_functions/common/function_instance.py",
+    "services/cnf_functions/common/function_json.py",
+    "services/cnf_functions/common/function_mutations.py",
+    "services/cnf_functions/common/http_traffic_candidate.py",
+    "services/cnf_functions/common/sources.py",
+    "services/cnf_functions/common/traffic_capture.py",
+    "services/cnf_functions/steer/__init__.py",
+    "services/cnf_functions/steer/http_steering.py",
+    "services/cnf_functions/steer/steer_function.py",
+    "services/cnf_functions/steer/steer_instance.py",
+    "services/cnf_functions/steer/steer_profile.py"
   ]
 }

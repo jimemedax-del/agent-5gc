@@ -27,6 +27,21 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 
+def _release_module(release, group, name):
+    """Load matching function code from current or already-deployed layouts."""
+    import importlib
+    root = Path(release)
+    candidates = [
+        (root / 'services/cnf_functions' / group / (name + '.py'), 'services.cnf_functions.' + group),
+        (root / 'services/cnf_agent/runtime' / (name + '.py'), 'services.cnf_agent.runtime'),
+        (root / 'services/cnf_agent' / (name + '.py'), 'services.cnf_agent'),
+    ]
+    package = next((package for path, package in candidates if path.is_file()), None)
+    if package is None:
+        raise RuntimeError('Function module missing from selected release: ' + name)
+    return importlib.import_module(package + '.' + name)
+
+
 def save(path, value):
     with path.open('x', encoding='utf-8') as stream:json.dump(value, stream, indent=2, allow_nan=False)
 
@@ -61,13 +76,21 @@ def _worker(config_path, owned_window):
     deployment = config['deployment'];release = Path(deployment['release']).resolve()
     release.relative_to(Path.home() / '.work/r3-functions/assure/releases')
     sys.path.insert(0, str(release))
-    from services.cnf_agent.runtime.assure_instance import load
-    from services.cnf_agent.runtime.assure_targets import numeric_targets
-    from services.cnf_agent.runtime.function_host import private_record
-    from services.cnf_agent.runtime.function_instance import PROFILE, now
-    from services.cnf_agent.runtime.function_json import object_schema
-    from services.cnf_agent.runtime.function_mutations import authorize_test_change
-    from services.cnf_agent.runtime.native_qos_backend import require_window
+    _module = _release_module(release, 'assure', 'assure_instance')
+    load = _module.load
+    _module = _release_module(release, 'assure', 'assure_targets')
+    numeric_targets = _module.numeric_targets
+    _module = _release_module(release, 'common', 'function_host')
+    private_record = _module.private_record
+    _module = _release_module(release, 'common', 'function_instance')
+    PROFILE = _module.PROFILE
+    now = _module.now
+    _module = _release_module(release, 'common', 'function_json')
+    object_schema = _module.object_schema
+    _module = _release_module(release, 'common', 'function_mutations')
+    authorize_test_change = _module.authorize_test_change
+    _module = _release_module(release, 'assure', 'native_qos_backend')
+    require_window = _module.require_window
 
     store, descriptor, profile, engine = load(Path(deployment['state']))
     url = deployment['control_url'];pairs, cases, measurements, cleanup, errors = [], [], [], [], []

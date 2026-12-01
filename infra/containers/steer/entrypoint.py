@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """R3 业务引导（steer）容器化启动入口。
 
-零侵入复用 services.cnf_agent.runtime.http_steering / steer_function 的核心引擎，
+零侵入复用 services.cnf_functions.steer.http_steering / steer_function 的核心引擎，
 适配容器内 0.0.0.0 双端口监听与 Kubernetes Pod 元数据。
 """
 
@@ -17,13 +17,13 @@ import socket
 import threading
 from urllib.parse import parse_qs, urlsplit
 
-from services.cnf_agent.runtime.function_host import private_record
-from services.cnf_agent.runtime.function_instance import RecordStore, now
-from services.cnf_agent.runtime.function_json import parse_json
-from services.cnf_agent.runtime.function_mutations import MutatingFunctionInstance
-from services.cnf_agent.runtime.http_steering import SteeringEngine, data_server
-from services.cnf_agent.runtime.steer_function import SteerFunction
-from services.cnf_agent.runtime.steer_profile import register
+from services.cnf_functions.common.function_host import private_record
+from services.cnf_functions.common.function_instance import RecordStore, now
+from services.cnf_functions.common.function_json import parse_json
+from services.cnf_functions.common.function_mutations import MutatingFunctionInstance
+from services.cnf_functions.steer.http_steering import SteeringEngine, data_server
+from services.cnf_functions.steer.steer_function import SteerFunction
+from services.cnf_functions.steer.steer_profile import register
 
 
 def _pod_runtime(store: RecordStore, implementation_ref: str) -> dict:

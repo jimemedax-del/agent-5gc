@@ -10,7 +10,7 @@ import sys
 import tarfile
 
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
-from services.cnf_agent.legacy.compose_transport import ComposeTransport
+from services.cnf_agent_legacy.compose_transport import ComposeTransport
 
 EXPORT=r'''
 import base64,hashlib,io,json,pathlib,re,tarfile

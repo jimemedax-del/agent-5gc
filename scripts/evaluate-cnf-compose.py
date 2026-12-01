@@ -11,13 +11,13 @@ from uuid import uuid4
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from services.cnf_agent.legacy.compose_tools import ComposeTools,policy
-from services.cnf_agent.legacy.compose_transport import ComposeTransport
-from services.cnf_agent.legacy.compose_workflow import ComposeWorkflow
-from services.cnf_agent.runtime.deepseek import DeepSeekProvider,DeepSeekSettings
-from services.cnf_agent.runtime.memory import Memory
-from services.cnf_agent.runtime.schemas import Phase
-from services.cnf_agent.legacy.trace import export_events,summary
+from services.cnf_agent_legacy.compose_tools import ComposeTools,policy
+from services.cnf_agent_legacy.compose_transport import ComposeTransport
+from services.cnf_agent_legacy.compose_workflow import ComposeWorkflow
+from services.cnf_agent_legacy.deepseek import DeepSeekProvider,DeepSeekSettings
+from services.cnf_agent_legacy.memory import Memory
+from services.cnf_agent_legacy.schemas import Phase
+from services.cnf_agent_legacy.trace import export_events,summary
 
 
 def write(path,value):
@@ -136,7 +136,7 @@ def main():
         verify_preflight(args.preflight)
     args.out.mkdir(parents=True,exist_ok=False)
     t=ComposeTransport();t.deploy()
-    files=[path for path in (ROOT/'services/cnf_agent').rglob('*') if path.is_file() and '__pycache__' not in path.parts]
+    files=[path for directory in ('agent/services/cnf_agent','services/cnf_agent_legacy') for path in (ROOT/directory).rglob('*') if path.is_file() and '__pycache__' not in path.parts]
     files += [Path(__file__),ROOT/'infra/cnfs/compose-experiment.json']
     write(args.out/'metadata.json',{'route':'R2','stage':'R2.S5','phase':args.phase,'release_id':t.release_id,
         'source_sha256':{str(path.relative_to(ROOT)):hashlib.sha256(path.read_bytes()).hexdigest() for path in files}})

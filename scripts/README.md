@@ -6,7 +6,9 @@
 
 | 位置／命名 | 职责 | 整理边界 |
 |---|---|---|
-| `services/cnf_agent/` | Agent 应用；`cli` 为入口，`functional*` 为 R3 草案，`*_contracts`／`*_requirements` 定义合同与需求校验 | 模块职责索引见包的 `__init__.py`，本轮保留路径与行为 |
+| `agent/` | 完整 Agent 项目的唯一源码根目录，含编排、基础依赖、当前提示词和观测台 | 旧服务目录不保留重复实现；当前阶段不维护交付打包入口 |
+| `services/cnf_agent_legacy/` | 历史工作流、数据合同、模型适配与九份旧提示词 | 保留给既有离线评估和历史回归，当前 R3 不依赖 |
+| `services/cnf_functions/` | 四类独立功能实现与公共执行模块 | 按 `identify/`、`steer/`、`video/`、`assure/`、`common/` 维护；容器构建和部署配置仍在 `infra/` |
 | `*_tools`／`*_transport`／`*_worker` | 工具接口、SSH 传输及远端事务／历史回执 | 被现有调用与内容寻址发布使用，不按年代删除 |
 | `services/cluster_dashboard/` | 采集、显示模型、页面服务与受控发流；`web/` 为静态页面 | 与 Agent 应用分别维护 |
 | `cnf-*`／`free5gc-*` | 执行适配、受控夹具、当前检查与历史实验 | 多处动态加载和固定源码校验，不能直接搬移或整批删除 |
@@ -34,7 +36,7 @@
 | `cnf-assure-instance.py`、`deploy-assure-instance.py` | 原生保障独立 worker；沿现有 PCF→SMF→PFCP→UPF 下发，公共模式为 assess／apply，管理面支持精确归属的查询、撤销与绑定释放 |
 | `qualify-native-adapter.py`、`verify-assure-instance.py` | 分别验证底层原生适配器与正式功能接口；速率、采集时长和实验窗口显式传入，保留接收端、PFCP、实际队列与回收证据；断线后按原 run-id 查询 |
 | `lifecycle-assure-instance.py` | 仅重启无活动策略／绑定／未决任务的确切保障 worker，并核对原功能回执；不重启核心网或 UPF |
-| `cnf-agent.py`、`services/cnf_agent/runtime/functional.py` | 现有 Agent 与旧 draft 功能规划／离线检查；新接口适配待开发 |
+| `cnf-agent.py`、`services/cnf_agent_legacy/functional.py` | 历史 Agent CLI 与旧 draft 功能规划／离线检查；当前 R3 使用 `agent/services/cnf_agent/orchestrator/` |
 | `evaluate-http-traffic-candidate.py` | 受控明文 HTTP 内容识别候选，不按端口／文件名分类 |
 | `cnf-video-process.py` | 旧本地视频候选，原配置会丢弃音轨；当前保音功能使用上述新视频实例，不将候选结果计为在线业务交付 |
 | `start-cluster-dashboard.py`、`cluster-dashboard.py` | 观测台入口与状态查询；发流按页面及对应模块的限定范围操作 |

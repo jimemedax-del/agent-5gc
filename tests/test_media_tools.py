@@ -5,7 +5,7 @@ import shutil
 from tempfile import TemporaryDirectory
 import unittest
 
-from services.cnf_agent.runtime.media_tools import MediaTools
+from services.cnf_functions.video.media_tools import MediaTools
 
 FFMPEG = os.environ.get('R3_TEST_FFMPEG') or shutil.which('ffmpeg')
 FFPROBE = os.environ.get('R3_TEST_FFPROBE') or shutil.which('ffprobe')

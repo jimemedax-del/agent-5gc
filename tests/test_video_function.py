@@ -10,12 +10,12 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from services.cnf_agent.runtime.function_host import private_record
-from services.cnf_agent.runtime.function_instance import PROFILE, RecordStore
-from services.cnf_agent.runtime.function_mutations import MutatingFunctionInstance
-from services.cnf_agent.runtime.media_tools import MediaTools, sha256
-from services.cnf_agent.runtime.video_function import VideoFunction
-from services.cnf_agent.runtime.video_profile import register
+from services.cnf_functions.common.function_host import private_record
+from services.cnf_functions.common.function_instance import PROFILE, RecordStore
+from services.cnf_functions.common.function_mutations import MutatingFunctionInstance
+from services.cnf_functions.video.media_tools import MediaTools, sha256
+from services.cnf_functions.video.video_function import VideoFunction
+from services.cnf_functions.video.video_profile import register
 from tests.test_media_tools import FFMPEG, FFPROBE
 
 
@@ -24,8 +24,8 @@ class VideoProfileDeterminismTests(unittest.TestCase):
         repo = Path(__file__).resolve().parents[1]
         program = '''
 import json,sys
-from services.cnf_agent.runtime.function_instance import RecordStore
-from services.cnf_agent.runtime.video_profile import register
+from services.cnf_functions.common.function_instance import RecordStore
+from services.cnf_functions.video.video_profile import register
 v=json.load(sys.stdin)
 print(register(RecordStore(v['state']),'unit-determinism',v['settings'],
     {'scope':'unit_fixture_not_live'})['ref'])
@@ -60,7 +60,7 @@ class VideoFunctionTests(unittest.TestCase):
         self.handler = VideoFunction(self.store, 'unit-video', self.profile, self.tools, self.settings, self.runtime, None)
         self.instance = MutatingFunctionInstance(self.store, self.profile['implementation_ref'], 'video_process', self.handler)
         resource_fixture = private_record(self.store, 'unit-resource-evidence', {'scope': 'unit_fixture_not_live'})
-        p = patch('services.cnf_agent.runtime.video_function.worker_limits', return_value=resource_fixture)
+        p = patch('services.cnf_functions.video.video_function.worker_limits', return_value=resource_fixture)
         self.guard = p.start();self.addCleanup(p.stop)
         source = self.root / 'input.mp4'
         self.tools.run([FFMPEG, '-nostdin', '-v', 'error', '-n', '-f', 'lavfi', '-i',

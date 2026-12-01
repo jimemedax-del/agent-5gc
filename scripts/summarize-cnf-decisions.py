@@ -18,7 +18,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('root',type=Path);parser.add_argument('--live',type=Path,required=True)
     parser.add_argument('--out',type=Path,required=True);args=parser.parse_args();root=args.root
-    from services.cnf_agent.legacy.decision_eval import score_turn
+    from services.cnf_agent_legacy.decision_eval import score_turn
     versions={}
     for version in ('v1','v2','v3'):
         folder=root/('frozen-'+version);manifest=read(folder/'manifest.json')

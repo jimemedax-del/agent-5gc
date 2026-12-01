@@ -3,7 +3,7 @@ import copy
 from datetime import datetime, timedelta, timezone
 import unittest
 
-from services.cnf_agent.legacy.native_qos import digest, marker_source, preflight, restore_comparison, validate_inventory, snapshot_evidence
+from services.cnf_agent_legacy.native_qos import digest, marker_source, preflight, restore_comparison, validate_inventory, snapshot_evidence
 
 NOW = datetime(2026, 11, 19, 14, tzinfo=timezone.utc)
 
@@ -87,7 +87,7 @@ class NativeQosTests(unittest.TestCase):
 
     def test_restore_comparison_cannot_substitute_for_business_or_snapshot_test(self):
         from unittest.mock import patch
-        with patch('services.cnf_agent.legacy.native_qos.dt') as clock:
+        with patch('services.cnf_agent_legacy.native_qos.dt') as clock:
             clock.datetime.now.return_value = NOW
             clock.datetime.fromisoformat.side_effect = datetime.fromisoformat
             result = restore_comparison(inventory(), inventory())

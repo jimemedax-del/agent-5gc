@@ -14,10 +14,22 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from services.cnf_agent.runtime.experiment_window import ExperimentWindow
 
-FILES = ['services/cnf_agent/__init__.py'] + ['services/cnf_agent/runtime/' + name for name in [
-    '__init__.py', 'traffic_capture.py', 'function_instance.py', 'function_host.py', 'function_json.py',
-    'function_mutations.py', 'http_traffic_candidate.py', 'http_steering.py', 'steer_function.py',
-    'steer_profile.py', 'steer_instance.py']]
+FILES = [
+    'services/cnf_functions/__init__.py',
+    'services/cnf_functions/common/__init__.py',
+    'services/cnf_functions/common/function_host.py',
+    'services/cnf_functions/common/function_instance.py',
+    'services/cnf_functions/common/function_json.py',
+    'services/cnf_functions/common/function_mutations.py',
+    'services/cnf_functions/common/http_traffic_candidate.py',
+    'services/cnf_functions/common/sources.py',
+    'services/cnf_functions/common/traffic_capture.py',
+    'services/cnf_functions/steer/__init__.py',
+    'services/cnf_functions/steer/http_steering.py',
+    'services/cnf_functions/steer/steer_function.py',
+    'services/cnf_functions/steer/steer_instance.py',
+    'services/cnf_functions/steer/steer_profile.py',
+]
 FILES += ['scripts/cnf-steer-instance.py', 'scripts/serve-http-endpoint.py', 'infra/functions/http-steering.json']
 ROLES = {'gateway': ('free5gc-vm-1', '192.168.244.128', 8777, None),
          'core-target': ('free5gc-vm-1', '192.168.244.128', 18781, 'core'),

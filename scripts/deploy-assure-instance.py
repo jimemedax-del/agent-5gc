@@ -15,9 +15,23 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from services.cnf_agent.runtime.experiment_window import ExperimentWindow
 
-FILES = ['services/cnf_agent/__init__.py'] + ['services/cnf_agent/runtime/' + name for name in ['__init__.py', 'traffic_capture.py', 'function_instance.py',
-    'function_host.py', 'function_json.py', 'function_mutations.py', 'native_pfcp.py', 'native_qos_backend.py',
-    'assure_targets.py', 'assure_profile.py', 'assure_function.py', 'assure_instance.py']]
+FILES = [
+    'services/cnf_functions/__init__.py',
+    'services/cnf_functions/assure/__init__.py',
+    'services/cnf_functions/assure/assure_function.py',
+    'services/cnf_functions/assure/assure_instance.py',
+    'services/cnf_functions/assure/assure_profile.py',
+    'services/cnf_functions/assure/assure_targets.py',
+    'services/cnf_functions/assure/native_pfcp.py',
+    'services/cnf_functions/assure/native_qos_backend.py',
+    'services/cnf_functions/common/__init__.py',
+    'services/cnf_functions/common/function_host.py',
+    'services/cnf_functions/common/function_instance.py',
+    'services/cnf_functions/common/function_json.py',
+    'services/cnf_functions/common/function_mutations.py',
+    'services/cnf_functions/common/sources.py',
+    'services/cnf_functions/common/traffic_capture.py',
+]
 FILES += ['scripts/cnf-assure-instance.py', 'scripts/upf-runtime.py', 'infra/functions/native-assure.json', 'infra/upf/native-qos-development.json']
 FILES += list(json.loads((ROOT / 'infra/upf/native-qos-development.json').read_text())['fileHashesLF'])
 REMOTE = r'''

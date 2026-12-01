@@ -8,12 +8,12 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 from test_cnf_agent_compose import AT,observation
-from services.cnf_agent.legacy.feedback_workflow import feedback as q,FeedbackWorkflow,FeedbackTools
-from services.cnf_agent.legacy.feedback_baselines import FeedbackRules
-from services.cnf_agent.runtime.memory import Memory
-from services.cnf_agent.runtime.schemas import Phase,Message
-from services.cnf_agent.legacy.compose_requirements import assess
-from services.cnf_agent.legacy.feedback_view import diagnosis_evidence
+from services.cnf_agent_legacy.feedback_workflow import feedback as q,FeedbackWorkflow,FeedbackTools
+from services.cnf_agent_legacy.feedback_baselines import FeedbackRules
+from services.cnf_agent_legacy.memory import Memory
+from services.cnf_agent_legacy.schemas import Phase,Message
+from services.cnf_agent_legacy.compose_requirements import assess
+from services.cnf_agent_legacy.feedback_view import diagnosis_evidence
 
 ROOT=Path(__file__).resolve().parents[1]
 item=importlib.util.spec_from_file_location('f5_runtime_test',ROOT/'scripts/cnf-feedback-runtime.py')
@@ -238,7 +238,7 @@ class FeedbackWorkflowTests(unittest.TestCase):
                 self.assertEqual(state.phase,Phase.EXECUTING if failures==1 else Phase.FAILED)
 
     def test_prewrite_format_retry_is_bounded_and_all_failed_tokens_count(self):
-        from services.cnf_agent.runtime.provider import ProviderCallError
+        from services.cnf_agent_legacy.provider import ProviderCallError
         for failures in (1,2):
             class Flaky(FeedbackRules):
                 def __init__(self):self.left=failures

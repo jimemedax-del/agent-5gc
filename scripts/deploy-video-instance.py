@@ -15,9 +15,23 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from services.cnf_agent.runtime.experiment_window import ExperimentWindow
 
-FILES = ['services/cnf_agent/__init__.py'] + ['services/cnf_agent/runtime/' + name for name in ['__init__.py', 'traffic_capture.py', 'function_instance.py',
-    'function_host.py', 'function_json.py', 'function_mutations.py', 'function_resources.py',
-    'function_measurements.py', 'media_tools.py', 'video_profile.py', 'video_function.py', 'video_instance.py']]
+FILES = [
+    'services/cnf_functions/__init__.py',
+    'services/cnf_functions/common/__init__.py',
+    'services/cnf_functions/common/function_host.py',
+    'services/cnf_functions/common/function_instance.py',
+    'services/cnf_functions/common/function_json.py',
+    'services/cnf_functions/common/function_measurements.py',
+    'services/cnf_functions/common/function_mutations.py',
+    'services/cnf_functions/common/function_resources.py',
+    'services/cnf_functions/common/sources.py',
+    'services/cnf_functions/common/traffic_capture.py',
+    'services/cnf_functions/video/__init__.py',
+    'services/cnf_functions/video/media_tools.py',
+    'services/cnf_functions/video/video_function.py',
+    'services/cnf_functions/video/video_instance.py',
+    'services/cnf_functions/video/video_profile.py',
+]
 FILES += ['scripts/cnf-video-instance.py', 'infra/functions/video-processing.json']
 NODE = r'''
 import json,os,pathlib,subprocess,time

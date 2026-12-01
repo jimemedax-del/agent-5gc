@@ -16,12 +16,20 @@ import sys
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = ['services/cnf_agent/__init__.py', 'services/cnf_agent/runtime/__init__.py',
-         'services/cnf_agent/runtime/http_traffic_candidate.py',
-         'services/cnf_agent/runtime/traffic_capture.py', 'services/cnf_agent/runtime/function_instance.py',
-         'services/cnf_agent/runtime/identify_function.py', 'services/cnf_agent/runtime/identify_profile.py',
-         'services/cnf_agent/runtime/traffic_association.py',
-         'services/cnf_agent/runtime/identify_instance.py', 'scripts/cnf-identify-instance.py']
+FILES = [
+    'scripts/cnf-identify-instance.py',
+    'services/cnf_functions/__init__.py',
+    'services/cnf_functions/common/__init__.py',
+    'services/cnf_functions/common/function_instance.py',
+    'services/cnf_functions/common/http_traffic_candidate.py',
+    'services/cnf_functions/common/sources.py',
+    'services/cnf_functions/common/traffic_capture.py',
+    'services/cnf_functions/identify/__init__.py',
+    'services/cnf_functions/identify/identify_function.py',
+    'services/cnf_functions/identify/identify_instance.py',
+    'services/cnf_functions/identify/identify_profile.py',
+    'services/cnf_functions/identify/traffic_association.py',
+]
 
 INSTALL = r'''
 import base64,fcntl,hashlib,io,json,os,pathlib,subprocess,sys,time,urllib.request,zipfile

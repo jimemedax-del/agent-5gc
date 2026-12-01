@@ -58,18 +58,20 @@
     }
   },
   "source_files": [
-    "services/cnf_agent/__init__.py",
-    "services/cnf_agent/runtime/__init__.py",
-    "services/cnf_agent/runtime/traffic_capture.py",
-    "services/cnf_agent/runtime/function_instance.py",
-    "services/cnf_agent/runtime/function_host.py",
-    "services/cnf_agent/runtime/function_json.py",
-    "services/cnf_agent/runtime/function_mutations.py",
-    "services/cnf_agent/runtime/function_resources.py",
-    "services/cnf_agent/runtime/function_measurements.py",
-    "services/cnf_agent/runtime/media_tools.py",
-    "services/cnf_agent/runtime/video_profile.py",
-    "services/cnf_agent/runtime/video_function.py",
-    "services/cnf_agent/runtime/video_instance.py"
+    "services/cnf_functions/__init__.py",
+    "services/cnf_functions/common/__init__.py",
+    "services/cnf_functions/common/function_host.py",
+    "services/cnf_functions/common/function_instance.py",
+    "services/cnf_functions/common/function_json.py",
+    "services/cnf_functions/common/function_measurements.py",
+    "services/cnf_functions/common/function_mutations.py",
+    "services/cnf_functions/common/function_resources.py",
+    "services/cnf_functions/common/sources.py",
+    "services/cnf_functions/common/traffic_capture.py",
+    "services/cnf_functions/video/__init__.py",
+    "services/cnf_functions/video/media_tools.py",
+    "services/cnf_functions/video/video_function.py",
+    "services/cnf_functions/video/video_instance.py",
+    "services/cnf_functions/video/video_profile.py"
   ]
 }

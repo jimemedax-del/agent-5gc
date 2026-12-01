@@ -4,6 +4,8 @@
 
 > 注：`assure`（原生保障）属于 5GC 控制面常驻适配器，不参与业务面按需扩缩容，暂保持 VM1 `host_worker` 运行。
 
+功能源码位于 `services/cnf_functions/`，按 `identify/`、`steer/`、`video/`、`assure/` 和 `common/` 分组；本目录只维护容器入口、最小打包清单及构建／部署资产。三类镜像构建上下文不包含 Agent 源码。源码分离后的新构建会生成新的源码身份与功能 profile，既有镜像和不可变 host_worker release 保持原样，后续部署须按新身份登记，不能用新源码覆盖旧发布包。此次只做本地打包与离线验证，未重建或重新部署线上镜像。
+
 ## 目录结构
 
 ```text

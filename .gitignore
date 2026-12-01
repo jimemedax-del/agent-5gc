@@ -1,6 +1,9 @@
 .ssh/
 .vscode/
 .venv/
+agent/var/
+agent/config/*.local.json
+agent/config/kubeconfig.yaml
 .work/
 tmp/
 report/

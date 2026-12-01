@@ -48,6 +48,21 @@ print "{\"status\":$status,\"event_id\":\"$event\",\"received_bytes\":$received,
 '''
 
 
+def _release_module(release, group, name):
+    """Load matching function code from current or already-deployed layouts."""
+    import importlib
+    root = Path(release)
+    candidates = [
+        (root / 'services/cnf_functions' / group / (name + '.py'), 'services.cnf_functions.' + group),
+        (root / 'services/cnf_agent/runtime' / (name + '.py'), 'services.cnf_agent.runtime'),
+        (root / 'services/cnf_agent' / (name + '.py'), 'services.cnf_agent'),
+    ]
+    package = next((package for path, package in candidates if path.is_file()), None)
+    if package is None:
+        raise RuntimeError('Function module missing from selected release: ' + name)
+    return importlib.import_module(package + '.' + name)
+
+
 def kube(*args, data=None, timeout=30):
     result = subprocess.run(['kubectl', '--request-timeout=8s', '-n', 'free5gc', *args],
         input=data, capture_output=True, timeout=timeout)
@@ -95,14 +110,14 @@ def correlate_capture(decoded, transfers):
 
 
 def http_bodies_for_analysis(stream):
-    from services.cnf_agent.runtime.traffic_capture import http_bodies
+    from services.cnf_functions.common.traffic_capture import http_bodies
     return http_bodies(stream)
 
 
 def reanalyze(source, output):
     """Read the completed run; neither route changes nor probe traffic is issued."""
     import sqlite3
-    from services.cnf_agent.runtime.traffic_capture import decode_capture
+    from services.cnf_functions.common.traffic_capture import decode_capture
     basis = json.loads((source / 'basis.json').read_text())
     point = json.loads((source / 'capture-point.json').read_text())
     transfers = [json.loads(p.read_text()) for p in sorted(source.glob('transfer-*.json'))]
@@ -143,10 +158,16 @@ def main():
     args.out.mkdir(parents=True, exist_ok=False)
     deployment = json.loads(args.deployment.read_text())
     sys.path.insert(0, deployment['release'])
-    from services.cnf_agent.runtime.function_host import private_record
-    from services.cnf_agent.runtime.function_instance import PROFILE, RecordStore, now
-    from services.cnf_agent.runtime.http_steering import SteeringEngine
-    from services.cnf_agent.runtime.traffic_capture import decode_capture
+    _module = _release_module(deployment['release'], 'common', 'function_host')
+    private_record = _module.private_record
+    _module = _release_module(deployment['release'], 'common', 'function_instance')
+    PROFILE = _module.PROFILE
+    RecordStore = _module.RecordStore
+    now = _module.now
+    _module = _release_module(deployment['release'], 'steer', 'http_steering')
+    SteeringEngine = _module.SteeringEngine
+    _module = _release_module(deployment['release'], 'common', 'traffic_capture')
+    decode_capture = _module.decode_capture
     if args.analyze_existing:
         report = reanalyze(args.analyze_existing.resolve(strict=True), args.out)
         print(json.dumps({'passed': report['passed'], 'analysis_mode': report['analysis_mode']}))

@@ -12,11 +12,11 @@ import sys
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from services.cnf_agent.legacy.decision_baselines import DecisionRules, CurrentMessageProvider
-from services.cnf_agent.legacy.decision_eval import DecisionTransport, make_workflow, run_turn, score_turn
-from services.cnf_agent.runtime.deepseek import DeepSeekProvider, DeepSeekSettings
-from services.cnf_agent.runtime.memory import Memory
-from services.cnf_agent.legacy.trace import export_events
+from services.cnf_agent_legacy.decision_baselines import DecisionRules, CurrentMessageProvider
+from services.cnf_agent_legacy.decision_eval import DecisionTransport, make_workflow, run_turn, score_turn
+from services.cnf_agent_legacy.deepseek import DeepSeekProvider, DeepSeekSettings
+from services.cnf_agent_legacy.memory import Memory
+from services.cnf_agent_legacy.trace import export_events
 
 METHODS=('fixed_rules','history_rules','ordinary_llm','full')
 DEFAULT=ROOT/'tests/fixtures/cnf-agent-decisions-v1'
@@ -46,7 +46,7 @@ def freeze(out,inputs_path,oracle_path):
     inputs,oracle=read(inputs_path),read(oracle_path);validate_tasks(inputs,oracle)
     out.mkdir(parents=True,exist_ok=False)
     shutil.copyfile(inputs_path,out/'inputs.json');shutil.copyfile(oracle_path,out/'oracle.json')
-    files=[p for directory in ('services/cnf_agent','scripts','infra') for p in (ROOT/directory).rglob('*')
+    files=[p for directory in ('agent/services/cnf_agent','services/cnf_agent_legacy','scripts','infra') for p in (ROOT/directory).rglob('*')
            if p.is_file() and '__pycache__' not in p.parts]
     hashes={}
     for path in files:

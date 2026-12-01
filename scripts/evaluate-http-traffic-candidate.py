@@ -11,7 +11,7 @@ import threading
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from services.cnf_agent.runtime.http_traffic_candidate import MAX_SAMPLE_BYTES, classify_http_payload
+from services.cnf_functions.common.http_traffic_candidate import MAX_SAMPLE_BYTES, classify_http_payload
 
 
 class Handler(BaseHTTPRequestHandler):

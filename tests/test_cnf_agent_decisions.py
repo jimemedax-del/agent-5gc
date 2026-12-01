@@ -6,12 +6,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from services.cnf_agent.legacy.decision_baselines import DecisionRules, CurrentMessageProvider
-from services.cnf_agent.legacy.decision_eval import DecisionTransport, make_workflow, run_turn, score_turn
-from services.cnf_agent.runtime.memory import Memory
-from services.cnf_agent.runtime.schemas import Message
-from services.cnf_agent.legacy.compose_tools import ComposeTools
-from services.cnf_agent.legacy.compose_workflow import ComposeWorkflow
+from services.cnf_agent_legacy.decision_baselines import DecisionRules, CurrentMessageProvider
+from services.cnf_agent_legacy.decision_eval import DecisionTransport, make_workflow, run_turn, score_turn
+from services.cnf_agent_legacy.memory import Memory
+from services.cnf_agent_legacy.schemas import Message
+from services.cnf_agent_legacy.compose_tools import ComposeTools
+from services.cnf_agent_legacy.compose_workflow import ComposeWorkflow
 
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('decision_evaluator_tests',ROOT/'scripts/evaluate-cnf-decisions.py')

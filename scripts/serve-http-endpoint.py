@@ -10,9 +10,9 @@ import re
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from services.cnf_agent.runtime.function_host import private_record, worker_identity
-from services.cnf_agent.runtime.function_instance import RecordStore, now
-from services.cnf_agent.runtime.traffic_capture import reference
+from services.cnf_functions.common.function_host import private_record, worker_identity
+from services.cnf_functions.common.function_instance import RecordStore, now
+from services.cnf_functions.common.traffic_capture import reference
 
 
 def main():

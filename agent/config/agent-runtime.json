@@ -1,0 +1,110 @@
+{
+  "version": "cnf-agent-runtime-v1",
+  "dashboard": {
+    "source": "ssh",
+    "port": 8765,
+    "interval_seconds": 15
+  },
+  "cluster": {
+    "ssh_host": "free5gc-vm-1",
+    "edge_ssh_host": "free5gc-vm-3",
+    "namespace": "free5gc",
+    "reference": "free5gc-3node",
+    "remote_kubeconfig": "/home/lhm/.kube/config",
+    "node_locations": {
+      "lhm-virtual-machine": [
+        "core"
+      ],
+      "worker-upf": [
+        "user_plane"
+      ],
+      "ran-test": [
+        "edge",
+        "ran"
+      ]
+    }
+  },
+  "functions": {
+    "traffic-identification": {
+      "kind": "identify",
+      "instance_id": "r3-identify-03",
+      "ssh_alias": "free5gc-vm-1",
+      "node": "lhm-virtual-machine",
+      "location": "core",
+      "control_url": "http://127.0.0.1:8775",
+      "health_path": "/healthz",
+      "profile_path": "/profile"
+    },
+    "business-steering": {
+      "kind": "steer",
+      "instance_id": "r3-steer-01",
+      "ssh_alias": "free5gc-vm-1",
+      "node": "lhm-virtual-machine",
+      "location": "core",
+      "control_url": "http://127.0.0.1:8777",
+      "health_path": "/healthz",
+      "data_endpoint": "192.168.244.128:18774/data"
+    },
+    "edge-video-processing": {
+      "kind": "video_process",
+      "instance_id": "r3-video-03",
+      "ssh_alias": "free5gc-vm-3",
+      "node": "ran-test",
+      "location": "edge",
+      "control_url": "http://127.0.0.1:8781",
+      "health_path": "/healthz"
+    },
+    "native-assurance": {
+      "kind": "assure",
+      "instance_id": "r3-assure-01",
+      "ssh_alias": "free5gc-vm-1",
+      "node": "lhm-virtual-machine",
+      "location": "core",
+      "control_url": "http://127.0.0.1:8783",
+      "health_path": "/healthz"
+    }
+  },
+  "live": {
+    "assure_root": "/home/lhm/.work/r3-functions/assure",
+    "traffic_host": "192.168.244.128",
+    "ue_map": {
+      "ue1": [
+        "ueransim-ue",
+        "imsi-208930000000001",
+        31601
+      ],
+      "ue2": [
+        "cnf-a-ue2",
+        "imsi-208930000000002",
+        31602
+      ]
+    }
+  },
+  "video": {
+    "deployment": {
+      "instance_id": "r3-video-03",
+      "release": "/home/lhm3/.work/r3-functions/video/releases/79bdc2949c7f4ab121c1a3f2b5a6ae719e674033c13a89d3bfedddb75449ae54",
+      "state": "/home/lhm3/.work/r3-functions/video/instances/r3-video-03",
+      "control_port": 8781
+    },
+    "gateway_deployment": {
+      "instance_id": "r3-steer-01",
+      "release": "/home/lhm/.work/r3-functions/steer/releases/a0250424807615a4361daddbfb3af502d92955aafe06c44e382414998444aafe",
+      "state": "/home/lhm/.work/r3-functions/steer/instances/r3-steer-01",
+      "address": "192.168.244.128",
+      "port": 8777
+    },
+    "gateway_ip": "192.168.244.128",
+    "gateway_data_port": 18774,
+    "edge_ip": "192.168.244.130",
+    "edge_data_port": 18782,
+    "window_seconds": 180
+  },
+  "paths": {
+    "model_config": "config/model.local.json",
+    "kubeconfig": "config/kubeconfig.yaml",
+    "builtin_video": "assets/sample.mp4",
+    "state_dir": "var/dashboard",
+    "evidence_dir": "var/runs"
+  }
+}

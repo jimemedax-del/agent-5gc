@@ -10,7 +10,7 @@ import re
 import sys
 
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
-from services.cnf_agent.legacy.feedback_view import diagnosis_evidence
+from services.cnf_agent_legacy.feedback_view import diagnosis_evidence
 
 
 def read(path):return json.loads(path.read_text(encoding='utf-8'))

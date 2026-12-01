@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -58,7 +60,36 @@ class TestR3Containers(unittest.TestCase):
                 self.assertTrue((staged / 'Dockerfile').is_file())
                 self.assertTrue((staged / 'entrypoint.py').is_file())
                 self.assertTrue((staged / 'config.json').is_file())
-                self.assertTrue((staged / 'src' / 'services' / 'cnf_agent' / '__init__.py').is_file())
+                self.assertTrue((staged / 'src' / 'services' / 'cnf_functions' / '__init__.py').is_file())
+
+    def test_staged_functions_import_and_hash_without_agent_sources(self) -> None:
+        """A build context must work independently of the repository's Agent package."""
+        script = '''
+import ast, importlib, json, pathlib, runpy, sys
+stage = pathlib.Path(sys.argv[1])
+kind = sys.argv[2]
+sys.path.insert(0, str(stage / 'src'))
+runpy.run_path(str(stage / 'entrypoint.py'), run_name='container_import_check')
+profile = importlib.import_module(f'services.cnf_functions.{kind}.{kind}_profile')
+from services.cnf_functions.common.sources import source_hashes
+tree = ast.parse(pathlib.Path(profile.__file__).read_text())
+names = next(ast.literal_eval(n.value) for n in ast.walk(tree)
+             if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'files' for t in n.targets))
+hashes = source_hashes(profile.__file__, names)
+assert 'sources.py' in hashes
+assert all(len(value) == 64 for value in hashes.values())
+assert not any(name.startswith('services.cnf_agent') for name in sys.modules)
+print(json.dumps({'kind': kind, 'hashed_sources': len(hashes)}))
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in FUNCTIONS:
+                with self.subTest(function=name):
+                    staged = stage_local(name, Path(tmp))
+                    result = subprocess.run(
+                        [sys.executable, '-I', '-c', script, str(staged), name],
+                        cwd=tmp, capture_output=True, text=True, timeout=20,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
 
 
 if __name__ == '__main__':

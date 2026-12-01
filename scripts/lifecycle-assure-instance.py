@@ -35,7 +35,9 @@ try:
  assert proc.stat().st_uid==os.geteuid() and proc.joinpath('stat').read_text().rsplit(')',1)[1].split()[19]==worker['process_start_ticks']
  entry=release/'scripts/cnf-assure-instance.py';arguments=proc.joinpath('cmdline').read_bytes().split(b'\0')
  assert arguments[1]==str(entry).encode() and str(state).encode() in arguments,'Unexpected owned process command'
- assert pathlib.Path(worker['entry']).resolve()==release/'services/cnf_agent/runtime/assure_instance.py'
+ assert pathlib.Path(worker['entry']).resolve() in [release/path for path in (
+  'services/cnf_functions/assure/assure_instance.py',
+  'services/cnf_agent/runtime/assure_instance.py', 'services/cnf_agent/assure_instance.py')]
  signal.pidfd_send_signal(pidfd,signal.SIGTERM)
  assert select.select([pidfd],[],[],10)[0],'Worker did not exit'
 finally:os.close(pidfd)

@@ -46,6 +46,21 @@ print "{\"received_bytes\":$received,\"local_ip\":\"$local\",\"local_port\":$loc
 '''
 
 
+def _release_module(release, group, name):
+    """Load matching function code from current or already-deployed layouts."""
+    import importlib
+    root = Path(release)
+    candidates = [
+        (root / 'services/cnf_functions' / group / (name + '.py'), 'services.cnf_functions.' + group),
+        (root / 'services/cnf_agent/runtime' / (name + '.py'), 'services.cnf_agent.runtime'),
+        (root / 'services/cnf_agent' / (name + '.py'), 'services.cnf_agent'),
+    ]
+    package = next((package for path, package in candidates if path.is_file()), None)
+    if package is None:
+        raise RuntimeError('Function module missing from selected release: ' + name)
+    return importlib.import_module(package + '.' + name)
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -77,7 +92,8 @@ def main():
     args.out.mkdir(parents=True, exist_ok=False)
     deployment = json.loads(args.deployment.read_text())
     os.sys.path.insert(0, deployment['release'])
-    from services.cnf_agent.runtime.function_instance import RecordStore
+    _module = _release_module(deployment['release'], 'common', 'function_instance')
+    RecordStore = _module.RecordStore
     store = RecordStore(deployment['state'])
     entry = Path(deployment['release']) / 'scripts/cnf-identify-instance.py'
     instance = [os.sys.executable, str(entry), '--state', deployment['state']]

@@ -12,15 +12,15 @@ import sys
 import time
 
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
-from services.cnf_agent.legacy.feedback_workflow import FeedbackTools,FeedbackWorkflow,feedback
-from services.cnf_agent.legacy.feedback_baselines import FeedbackRules
-from services.cnf_agent.legacy.compose_transport import ComposeTransport
-from services.cnf_agent.legacy.compose_tools import policy
-from services.cnf_agent.runtime.deepseek import DeepSeekProvider,DeepSeekSettings
-from services.cnf_agent.runtime.live_contracts import OperationSnapshot
-from services.cnf_agent.runtime.memory import Memory
-from services.cnf_agent.runtime.schemas import Phase
-from services.cnf_agent.legacy.trace import export_events
+from services.cnf_agent_legacy.feedback_workflow import FeedbackTools,FeedbackWorkflow,feedback
+from services.cnf_agent_legacy.feedback_baselines import FeedbackRules
+from services.cnf_agent_legacy.compose_transport import ComposeTransport
+from services.cnf_agent_legacy.compose_tools import policy
+from services.cnf_agent_legacy.deepseek import DeepSeekProvider,DeepSeekSettings
+from services.cnf_agent_legacy.live_contracts import OperationSnapshot
+from services.cnf_agent_legacy.memory import Memory
+from services.cnf_agent_legacy.schemas import Phase
+from services.cnf_agent_legacy.trace import export_events
 
 
 def read(path):return json.loads(path.read_text(encoding='utf-8'))
@@ -45,7 +45,7 @@ def freeze(out):
     write(out/'inputs.json',{'cases':cases})
     write(out/'oracle.json',{'cases':{c['id']:{'action':'repair' if c['fault']=='owned_cap' else 'stop' if c['fault']=='missing_telemetry' else 'maintain',
         'reason':'owned_config_mismatch' if c['fault']=='owned_cap' else 'insufficient_evidence' if c['fault']=='missing_telemetry' else 'goals_met'} for c in cases}})
-    files=[p for directory in ('scripts','services/cnf_agent','infra','tests') for p in (ROOT/directory).rglob('*')
+    files=[p for directory in ('scripts','agent/services/cnf_agent','services/cnf_agent_legacy','infra','tests') for p in (ROOT/directory).rglob('*')
         if p.is_file() and '__pycache__' not in p.parts and p.suffix in ('.py','.json','.txt','.yaml','.yml')]
     hashes={}
     for path in files:
@@ -152,7 +152,7 @@ def live(args):
             def runtime_hashes(m):
                 return {name:h for name,h in m['source_sha256'].items() if name.startswith('infra/') or
                     (name.startswith('scripts/') and not Path(name).name.startswith(('evaluate-','summarize-','audit-','archive-')))
-                    or name in ('services/cnf_agent/legacy/live_worker.py','services/cnf_agent/legacy/compose_worker.py')}
+                    or name in ('services/cnf_agent_legacy/live_worker.py','services/cnf_agent_legacy/compose_worker.py')}
             policy.need(runtime_hashes(prior_manifest)==runtime_hashes(manifest),'Preflight runtime differs')
         methods=manifest['methods']
     args.out.mkdir(parents=True,exist_ok=True);metadata=args.out/'metadata.json'

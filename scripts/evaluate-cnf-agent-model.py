@@ -10,10 +10,10 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from services.cnf_agent.runtime.deepseek import DeepSeekProvider, DeepSeekSettings
-from services.cnf_agent.runtime.memory import Memory
-from services.cnf_agent.runtime.readonly import FixtureReader, ReadOnlyWorkflow
-from services.cnf_agent.legacy.trace import export_events
+from services.cnf_agent_legacy.deepseek import DeepSeekProvider, DeepSeekSettings
+from services.cnf_agent_legacy.memory import Memory
+from services.cnf_agent_legacy.readonly import FixtureReader, ReadOnlyWorkflow
+from services.cnf_agent_legacy.trace import export_events
 
 
 def run_case(case, settings, facts_file, output):

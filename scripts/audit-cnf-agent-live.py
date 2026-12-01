@@ -11,10 +11,10 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from services.cnf_agent.runtime.live_contracts import LiveSession, OperationSnapshot
-from services.cnf_agent.runtime.live_requirements import assess
-from services.cnf_agent.legacy.live_tools import LiveTools, operation_result
-from services.cnf_agent.legacy.live_transport import bundle
+from services.cnf_agent_legacy.live_contracts import LiveSession, OperationSnapshot
+from services.cnf_agent_legacy.live_requirements import assess
+from services.cnf_agent_legacy.live_tools import LiveTools, operation_result
+from services.cnf_agent_legacy.live_transport import bundle
 
 
 def load(name, path):
@@ -92,7 +92,7 @@ def audit_operation(folder, session, core):
 def audit(folder):
     frozen = read(folder / 'frozen-cases.json')
     need(hashlib.sha256((ROOT / frozen['file']).read_bytes()).hexdigest() == frozen['sha256'], 'Frozen cases changed')
-    need(hashlib.sha256((ROOT / 'services/cnf_agent/prompts/policy_extract.txt').read_bytes()).hexdigest()
+    need(hashlib.sha256((ROOT / 'services/cnf_agent_legacy/prompts/policy_extract.txt').read_bytes()).hexdigest()
          == frozen['prompt_sha256'], 'Frozen prompt changed')
     cases = read(ROOT / frozen['file'])['cases']
     need(len(cases) == frozen['count'], 'Case count differs')
