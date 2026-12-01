@@ -11,10 +11,10 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from services.cnf_agent.live_contracts import LiveSession, OperationSnapshot
-from services.cnf_agent.live_requirements import assess
-from services.cnf_agent.live_tools import LiveTools, operation_result
-from services.cnf_agent.live_transport import bundle
+from services.cnf_agent.runtime.live_contracts import LiveSession, OperationSnapshot
+from services.cnf_agent.runtime.live_requirements import assess
+from services.cnf_agent.legacy.live_tools import LiveTools, operation_result
+from services.cnf_agent.legacy.live_transport import bundle
 
 
 def load(name, path):

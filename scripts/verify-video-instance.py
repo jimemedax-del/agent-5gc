@@ -65,9 +65,9 @@ def remote_worker(v):
         raise ValueError('Invalid verification namespace')
     deployment = v['deployment']
     sys.path.insert(0, deployment['release'])
-    from services.cnf_agent.function_host import private_record
-    from services.cnf_agent.function_instance import PROFILE, RecordStore, now
-    from services.cnf_agent.function_json import object_schema
+    from services.cnf_agent.runtime.function_host import private_record
+    from services.cnf_agent.runtime.function_instance import PROFILE, RecordStore, now
+    from services.cnf_agent.runtime.function_json import object_schema
     root = Path.home() / '.work/r3-functions/video/validation' / v['run_id']
     store = RecordStore(deployment['state'])
     params = v.get('params', {})
@@ -143,7 +143,7 @@ def remote_worker(v):
             'observed_at': now(), 'evidence_refs': [evidence['ref']]})
 
     def engine():
-        from services.cnf_agent.http_steering import SteeringEngine
+        from services.cnf_agent.runtime.http_steering import SteeringEngine
         health = query('http://127.0.0.1:' + str(deployment['port']) + '/healthz')
         settings = json.loads((store.root / 'instance.json').read_text())['settings']
         return SteeringEngine(store, health['generation_ref'], settings['allowed_networks'],
@@ -340,7 +340,7 @@ def remote_worker(v):
         if root.exists():saved(root / 'cleanup.json', result)
         return result
     if operation == 'finish':
-        from services.cnf_agent.traffic_capture import decode_capture, http_bodies
+        from services.cnf_agent.runtime.traffic_capture import decode_capture, http_bodies
         import_records(params['video']['records']);import_records(params['facts']['records'])
         point = json.loads((root / 'capture-point.json').read_text())
         capture = decode_capture((root / 'n6.pcap').read_bytes(), point['ref'])
@@ -445,7 +445,7 @@ def main():
         raise ValueError('Use an exact new run identity and explicit bounded test window')
     args.out.mkdir(parents=True, exist_ok=False)
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from services.cnf_agent.experiment_window import ExperimentWindow
+    from services.cnf_agent.runtime.experiment_window import ExperimentWindow
     video = json.loads(args.deployment.read_text(encoding='utf-8'))
     gateway = json.loads(args.gateway_deployment.read_text(encoding='utf-8'))
     source_sha = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()

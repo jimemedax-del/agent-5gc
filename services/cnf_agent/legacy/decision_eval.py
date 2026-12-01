@@ -11,9 +11,9 @@ from pathlib import Path
 from .compose_tools import policy, ComposeTools
 from .compose_workflow import ComposeWorkflow
 from .online_workflow import OnlineTools, OnlineWorkflow
-from .schemas import Phase
+from ..runtime.schemas import Phase
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 
 
 def online_runtime():

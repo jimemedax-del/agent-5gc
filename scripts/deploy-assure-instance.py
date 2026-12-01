@@ -13,9 +13,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from services.cnf_agent.experiment_window import ExperimentWindow
+from services.cnf_agent.runtime.experiment_window import ExperimentWindow
 
-FILES = ['services/cnf_agent/' + name for name in ['__init__.py', 'traffic_capture.py', 'function_instance.py',
+FILES = ['services/cnf_agent/__init__.py'] + ['services/cnf_agent/runtime/' + name for name in ['__init__.py', 'traffic_capture.py', 'function_instance.py',
     'function_host.py', 'function_json.py', 'function_mutations.py', 'native_pfcp.py', 'native_qos_backend.py',
     'assure_targets.py', 'assure_profile.py', 'assure_function.py', 'assure_instance.py']]
 FILES += ['scripts/cnf-assure-instance.py', 'scripts/upf-runtime.py', 'infra/functions/native-assure.json', 'infra/upf/native-qos-development.json']

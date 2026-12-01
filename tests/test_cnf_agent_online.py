@@ -8,12 +8,12 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 from test_cnf_agent_compose import AT,observation
-from services.cnf_agent.online_contracts import OnlineExtraction,OnlineSession
-from services.cnf_agent.online_workflow import permission,OnlineWorkflow,OnlineTools,GRANT
-from services.cnf_agent.memory import Memory
-from services.cnf_agent.schemas import Message,Source,Phase
-from services.cnf_agent.online_baselines import RuleProvider
-from services.cnf_agent.compose_requirements import assess
+from services.cnf_agent.runtime.online_contracts import OnlineExtraction,OnlineSession
+from services.cnf_agent.legacy.online_workflow import permission,OnlineWorkflow,OnlineTools,GRANT
+from services.cnf_agent.runtime.memory import Memory
+from services.cnf_agent.runtime.schemas import Message,Source,Phase
+from services.cnf_agent.legacy.online_baselines import RuleProvider
+from services.cnf_agent.legacy.compose_requirements import assess
 
 ROOT=Path(__file__).resolve().parents[1]
 item=importlib.util.spec_from_file_location('online_evaluation_tests',ROOT/'scripts/evaluate-cnf-online.py')

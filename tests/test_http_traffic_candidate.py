@@ -4,7 +4,7 @@ import struct
 import unittest
 import zipfile
 
-from services.cnf_agent.http_traffic_candidate import MAX_SAMPLE_BYTES, classify_http_payload
+from services.cnf_agent.runtime.http_traffic_candidate import MAX_SAMPLE_BYTES, classify_http_payload
 
 
 def box(kind, content):

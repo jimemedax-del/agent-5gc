@@ -14,6 +14,8 @@
 | `prepare-*`／`promote-*`／`measure-*` | 构建准备、原生底座维护与专项测量 | 操作集群时按实施方案安排窗口 |
 | `tests/` | 离线回归与固定样本 | 与生产实现分目录；离线通过不代表实网验收 |
 
+当前 Agent 源码的逐项保留／历史收纳候选及依赖检查见[代码保留与收纳清单](../docs/实施方案.md#代码保留与收纳清单)；候选不等于可直接搬迁或删除。
+
 ## 当前 R3 开发入口
 
 | 脚本／模块 | 职责与状态 |
@@ -32,7 +34,7 @@
 | `cnf-assure-instance.py`、`deploy-assure-instance.py` | 原生保障独立 worker；沿现有 PCF→SMF→PFCP→UPF 下发，公共模式为 assess／apply，管理面支持精确归属的查询、撤销与绑定释放 |
 | `qualify-native-adapter.py`、`verify-assure-instance.py` | 分别验证底层原生适配器与正式功能接口；速率、采集时长和实验窗口显式传入，保留接收端、PFCP、实际队列与回收证据；断线后按原 run-id 查询 |
 | `lifecycle-assure-instance.py` | 仅重启无活动策略／绑定／未决任务的确切保障 worker，并核对原功能回执；不重启核心网或 UPF |
-| `cnf-agent.py`、`services/cnf_agent/functional.py` | 现有 Agent 与旧 draft 功能规划／离线检查；新接口适配待开发 |
+| `cnf-agent.py`、`services/cnf_agent/runtime/functional.py` | 现有 Agent 与旧 draft 功能规划／离线检查；新接口适配待开发 |
 | `evaluate-http-traffic-candidate.py` | 受控明文 HTTP 内容识别候选，不按端口／文件名分类 |
 | `cnf-video-process.py` | 旧本地视频候选，原配置会丢弃音轨；当前保音功能使用上述新视频实例，不将候选结果计为在线业务交付 |
 | `start-cluster-dashboard.py`、`cluster-dashboard.py` | 观测台入口与状态查询；发流按页面及对应模块的限定范围操作 |

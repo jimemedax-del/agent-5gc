@@ -12,13 +12,13 @@ import sys
 import time
 
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
-from services.cnf_agent.compose_transport import ComposeTransport
-from services.cnf_agent.compose_tools import ComposeTools
-from services.cnf_agent.compose_workflow import ComposeWorkflow
-from services.cnf_agent.online_workflow import OnlineWorkflow, OnlineTools
-from services.cnf_agent.memory import Memory
-from services.cnf_agent.schemas import Phase
-from services.cnf_agent.trace import export_events
+from services.cnf_agent.legacy.compose_transport import ComposeTransport
+from services.cnf_agent.legacy.compose_tools import ComposeTools
+from services.cnf_agent.legacy.compose_workflow import ComposeWorkflow
+from services.cnf_agent.legacy.online_workflow import OnlineWorkflow, OnlineTools
+from services.cnf_agent.runtime.memory import Memory
+from services.cnf_agent.runtime.schemas import Phase
+from services.cnf_agent.legacy.trace import export_events
 
 def load(name,filename):
     spec=importlib.util.spec_from_file_location(name,ROOT/'scripts'/filename)

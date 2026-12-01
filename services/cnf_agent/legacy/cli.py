@@ -6,12 +6,12 @@ import time
 
 from pydantic import Field
 
-from .memory import ConcurrentUpdate, Memory
-from .provider import ReplayFrame, ReplayProvider
-from .schemas import Contract, Phase
-from .tools import Fault, SimulatedTools
+from ..runtime.memory import ConcurrentUpdate, Memory
+from ..runtime.provider import ReplayFrame, ReplayProvider
+from ..runtime.schemas import Contract, Phase
+from ..runtime.tools import Fault, SimulatedTools
 from .trace import export_events, summary
-from .workflow import Workflow
+from ..runtime.workflow import Workflow
 
 
 class Scenario(Contract):
@@ -87,22 +87,22 @@ def main(argv=None) -> int:
         if args.command == 'run' and not args.session and args.message is None:
             raise ValueError('A new session requires --message; omit it only to continue an existing session')
         if args.command == 'schema':
-            from .schemas import Session
+            from ..runtime.schemas import Session
             import json
             if args.scope.startswith('functional'):
-                from .functional_contracts import (FunctionalProposal, FunctionCatalog,
+                from ..runtime.functional_contracts import (FunctionalProposal, FunctionCatalog,
                     FunctionalObservation, FunctionalDeploymentPreview)
                 contract = {'functional': FunctionalProposal, 'functional-catalog': FunctionCatalog,
                     'functional-observation': FunctionalObservation,
                     'functional-preview': FunctionalDeploymentPreview}[args.scope]
                 print(json.dumps(contract.model_json_schema(), ensure_ascii=False, indent=2))
             elif args.scope == 'live':
-                from .live_contracts import LiveSession
+                from ..runtime.live_contracts import LiveSession
                 print(json.dumps(LiveSession.model_json_schema(), ensure_ascii=False, indent=2))
             elif args.scope in ('compose','online','feedback'):
-                from .compose_contracts import ComposeSession
-                from .online_contracts import OnlineSession
-                from .feedback_contracts import FeedbackSession
+                from ..runtime.compose_contracts import ComposeSession
+                from ..runtime.online_contracts import OnlineSession
+                from ..runtime.feedback_contracts import FeedbackSession
                 schema=FeedbackSession if args.scope=='feedback' else OnlineSession if args.scope=='online' else ComposeSession
                 print(json.dumps(schema.model_json_schema(),ensure_ascii=False,indent=2))
             else:
@@ -122,8 +122,8 @@ def main(argv=None) -> int:
             if args.command == 'chat':
                 return chat_readonly(args, memory)
             if args.command == 'functional':
-                from .deepseek import DeepSeekProvider, DeepSeekSettings
-                from .functional import FunctionalWorkflow, FunctionalFixtureReader
+                from ..runtime.deepseek import DeepSeekProvider, DeepSeekSettings
+                from ..runtime.functional import FunctionalWorkflow, FunctionalFixtureReader
                 default = Path('.work/cnf-agent/deepseek.local.json')
                 path = args.config or (default if default.exists() else None)
                 settings = DeepSeekSettings.load(path)
@@ -173,8 +173,8 @@ def main(argv=None) -> int:
 def check_functional(args):
     import json
     from datetime import datetime, timezone
-    from .functional import CATALOG, preview_proposal
-    from .functional_contracts import FunctionalCheckInput, FunctionCatalog
+    from ..runtime.functional import CATALOG, preview_proposal
+    from ..runtime.functional_contracts import FunctionalCheckInput, FunctionCatalog
 
     value = FunctionalCheckInput.model_validate_json(args.input.read_text(encoding='utf-8-sig'))
     now = datetime.fromisoformat(args.at) if args.at else datetime.now(timezone.utc)
@@ -200,8 +200,8 @@ def check_functional(args):
 
 
 def chat_readonly(args, memory):
-    from .deepseek import DeepSeekProvider, DeepSeekSettings
-    from .readonly import DashboardReader, FixtureReader, ReadOnlyWorkflow
+    from ..runtime.deepseek import DeepSeekProvider, DeepSeekSettings
+    from ..runtime.readonly import DashboardReader, FixtureReader, ReadOnlyWorkflow
 
     default_config = Path('.work/cnf-agent/deepseek.local.json')
     path = args.config if args.config is not None else (default_config if default_config.exists() else None)
@@ -221,7 +221,7 @@ def chat_readonly(args, memory):
 
 
 def live_experiment(args, memory):
-    from .deepseek import DeepSeekProvider, DeepSeekSettings
+    from ..runtime.deepseek import DeepSeekProvider, DeepSeekSettings
     from .live_tools import LiveTools
     from .live_transport import SshTransport
     from .live_workflow import LiveWorkflow

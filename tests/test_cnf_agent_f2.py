@@ -12,15 +12,15 @@ from unittest.mock import MagicMock, patch
 
 from pydantic import ValidationError
 
-from services.cnf_agent.deepseek import DeepSeekProvider, DeepSeekSettings
-from services.cnf_agent.memory import Memory
-from services.cnf_agent.provider import ProviderCallError, ReplayProvider
-from services.cnf_agent.readonly import DashboardReader, FixtureReader, ReadOnlyWorkflow, numeric_sources_valid
-from services.cnf_agent.schemas import (
+from services.cnf_agent.runtime.deepseek import DeepSeekProvider, DeepSeekSettings
+from services.cnf_agent.runtime.memory import Memory
+from services.cnf_agent.runtime.provider import ProviderCallError, ReplayProvider
+from services.cnf_agent.runtime.readonly import DashboardReader, FixtureReader, ReadOnlyWorkflow, numeric_sources_valid
+from services.cnf_agent.runtime.schemas import (
     Budget, Extraction, Interpretation, InterpretationReply, Message, ModelReply,
     Phase, ReadRequest, Requirement, Source,
 )
-from services.cnf_agent.trace import summary
+from services.cnf_agent.legacy.trace import summary
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -123,8 +123,8 @@ class F2Tests(unittest.TestCase):
         workflow = self.workflow()
         with self.assertRaises(ValueError):
             workflow.create(Budget(experiments=1))
-        from services.cnf_agent.tools import SimulatedTools
-        from services.cnf_agent.workflow import Workflow
+        from services.cnf_agent.runtime.tools import SimulatedTools
+        from services.cnf_agent.runtime.workflow import Workflow
         replay = Workflow(self.memory, ReplayProvider(()), SimulatedTools()).create()
         result = workflow.advance(replay.id, TEXT)
         self.assertEqual(result.phase, Phase.FAILED)
@@ -235,7 +235,7 @@ class F2Tests(unittest.TestCase):
             state['source'],state['error']=source,error
             state['data']['observedAt']=(at-timedelta(seconds=age)).isoformat()
             handle.read.return_value=json.dumps(state).encode()
-            with patch('services.cnf_agent.readonly.build_opener',return_value=opener):
+            with patch('services.cnf_agent.runtime.readonly.build_opener',return_value=opener):
                 facts=reader.inspect_network('overview')
             self.assertEqual(facts.mode,mode)
             self.assertNotIn('PRIVATE_IP',facts.model_dump_json())
@@ -249,7 +249,7 @@ class F2Tests(unittest.TestCase):
             FixtureReader(path)
 
     def test_chat_cli_preserves_readonly_mode_and_continues_an_existing_session(self):
-        from services.cnf_agent.cli import main
+        from services.cnf_agent.legacy.cli import main
 
         config = Path(self.temp.name)/'provider.json'
         config.write_text(json.dumps({'api_key':SECRET}),encoding='utf-8')
@@ -257,7 +257,7 @@ class F2Tests(unittest.TestCase):
         model.close = MagicMock()
         base = ['--db',str(Path(self.temp.name)/'cli.sqlite'),'chat','--config',str(config),
                 '--facts-file',str(ROOT/'tests/fixtures/cnf-agent-f2-facts.json'),'--message',TEXT]
-        with patch('services.cnf_agent.deepseek.DeepSeekProvider',return_value=model), redirect_stdout(io.StringIO()) as output:
+        with patch('services.cnf_agent.runtime.deepseek.DeepSeekProvider',return_value=model), redirect_stdout(io.StringIO()) as output:
             self.assertEqual(main(base),0)
             with Memory(Path(self.temp.name)/'cli.sqlite') as memory:
                 session_id = memory.db.execute('SELECT id FROM sessions').fetchone()['id']

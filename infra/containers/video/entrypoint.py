@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """R3 边缘视频处理（video_process）容器化启动入口。
 
-零侵入复用 services.cnf_agent.video_function / media_tools 核心转码与契约逻辑，
+零侵入复用 services.cnf_agent.runtime.video_function / media_tools 核心转码与契约逻辑，
 适配容器内 0.0.0.0 双端口监听、CIDR 网关准入、K8s 资源配额及 Downward API 元数据。
 """
 
@@ -21,14 +21,14 @@ import threading
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-from services.cnf_agent.function_host import private_record
-from services.cnf_agent.function_instance import RecordStore, now
-from services.cnf_agent.function_json import parse_json
-from services.cnf_agent.function_mutations import MutatingFunctionInstance
-from services.cnf_agent.media_tools import MediaTools
-from services.cnf_agent.traffic_capture import reference
-from services.cnf_agent.video_function import VideoFunction
-from services.cnf_agent.video_profile import register
+from services.cnf_agent.runtime.function_host import private_record
+from services.cnf_agent.runtime.function_instance import RecordStore, now
+from services.cnf_agent.runtime.function_json import parse_json
+from services.cnf_agent.runtime.function_mutations import MutatingFunctionInstance
+from services.cnf_agent.runtime.media_tools import MediaTools
+from services.cnf_agent.runtime.traffic_capture import reference
+from services.cnf_agent.runtime.video_function import VideoFunction
+from services.cnf_agent.runtime.video_profile import register
 
 
 def _pod_runtime(store: RecordStore, implementation_ref: str) -> tuple[dict, list[dict]]:

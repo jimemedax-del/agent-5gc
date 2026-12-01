@@ -5,7 +5,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from services.cnf_agent.cli import main
+from services.cnf_agent.legacy.cli import main
 
 if __name__ == '__main__':
     sys.stdout.reconfigure(encoding='utf-8')

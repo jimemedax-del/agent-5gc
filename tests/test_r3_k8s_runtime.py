@@ -69,10 +69,12 @@ class _FakeK8sApis:
     def list_pod_for_all_namespaces(self):
         return SimpleNamespace(items=[p for p in self.pods.values() if p is not None])
 
-    def list_namespaced_pod(self, namespace: str):
+    def list_namespaced_pod(self, namespace: str, **kwargs):
+        self.pod_request_timeout = kwargs.get('_request_timeout')
         return SimpleNamespace(items=[p for p in self.pods.values() if p is not None])
 
-    def list_namespaced_deployment(self, namespace: str):
+    def list_namespaced_deployment(self, namespace: str, **kwargs):
+        self.deployment_request_timeout = kwargs.get('_request_timeout')
         return SimpleNamespace(items=list(self.deploys.values()))
 
     def patch_namespaced_deployment(self, name: str, namespace: str, body: dict):
@@ -91,6 +93,13 @@ class _FakeK8sApis:
 
 
 class TestK8sRuntimeDriver(unittest.TestCase):
+    def test_function_queries_have_bounded_network_timeouts(self) -> None:
+        fake = _FakeK8sApis()
+        driver = K8sRuntimeDriver(core_api=fake, apps_api=fake)
+        driver.list_function_status()
+        self.assertEqual(fake.pod_request_timeout, (3, 8))
+        self.assertEqual(fake.deployment_request_timeout, (3, 8))
+
     def test_quantity_parsers(self) -> None:
         self.assertEqual(parse_cpu_millicores('250m'), 250)
         self.assertEqual(parse_cpu_millicores('2'), 2000)

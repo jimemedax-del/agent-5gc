@@ -213,6 +213,8 @@ class K8sRuntimeDriver:
         cfg = client.Configuration()
         config.load_kube_config(config_file=self.kubeconfig_path, client_configuration=cfg)
         cfg.proxy = None
+        # 连接失败由上层报告；禁止客户端自动重试让观测查询长时间悬挂。
+        cfg.retries = 0
         api_client = client.ApiClient(cfg)
         self._core = client.CoreV1Api(api_client)
         self._apps = client.AppsV1Api(api_client)
@@ -266,8 +268,11 @@ class K8sRuntimeDriver:
 
     def list_function_status(self) -> dict[str, FunctionPodStatus]:
         """采集 r3-functions 命名空间中三类业务功能的 Deployment 副本与运行 Pod 状态。"""
-        deploys = {d.metadata.name: d for d in self._apps.list_namespaced_deployment(self.namespace).items}
-        pods = self._core.list_namespaced_pod(self.namespace).items
+        deploys = {
+            d.metadata.name: d
+            for d in self._apps.list_namespaced_deployment(self.namespace, _request_timeout=(3, 8)).items
+        }
+        pods = self._core.list_namespaced_pod(self.namespace, _request_timeout=(3, 8)).items
 
         statuses: dict[str, FunctionPodStatus] = {}
         for kind, meta in FUNCTION_DEPLOYMENTS.items():

@@ -5,7 +5,7 @@ import sys
 import subprocess
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from services.cnf_agent.video_processing import main
+from services.cnf_agent.legacy.video_processing import main
 
 if __name__ == '__main__':
     if hasattr(sys.stdout, 'reconfigure'):

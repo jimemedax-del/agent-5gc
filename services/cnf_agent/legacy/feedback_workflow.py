@@ -4,15 +4,15 @@ import importlib.util
 from pathlib import Path
 from uuid import uuid4
 from .compose_tools import policy,ComposeTools
-from .compose_contracts import ComposeObservation,ComposePlan
+from ..runtime.compose_contracts import ComposeObservation,ComposePlan
 from .compose_requirements import assess
-from .feedback_contracts import FeedbackReply,FeedbackSession,FeedbackState,FeedbackReceipt,DiagnosisReply
+from ..runtime.feedback_contracts import FeedbackReply,FeedbackSession,FeedbackState,FeedbackReceipt,DiagnosisReply
 from .feedback_view import diagnosis_evidence
-from .live_contracts import OperationSnapshot
-from .schemas import Budget,Phase,Check,OperationResult,fingerprint
-from .workflow import Workflow,StopRun,CallFailed
+from ..runtime.live_contracts import OperationSnapshot
+from ..runtime.schemas import Budget,Phase,Check,OperationResult,fingerprint
+from ..runtime.workflow import Workflow,StopRun,CallFailed
 
-_item=importlib.util.spec_from_file_location('feedback_application_policy',Path(__file__).resolve().parents[2]/'scripts/cnf-feedback-policy.py')
+_item=importlib.util.spec_from_file_location('feedback_application_policy',Path(__file__).resolve().parents[3]/'scripts/cnf-feedback-policy.py')
 feedback=importlib.util.module_from_spec(_item);_item.loader.exec_module(feedback)
 
 

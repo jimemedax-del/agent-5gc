@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 import sys
 
-from ..deepseek import DeepSeekSettings
+from ..runtime.deepseek import DeepSeekSettings
 from .catalog import build_r3_catalog
 from .contracts import (
     CapacityItem,

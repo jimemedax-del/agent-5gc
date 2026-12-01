@@ -9,6 +9,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+import importlib
 import json
 import os
 from pathlib import Path
@@ -23,20 +24,29 @@ def run_remote(cfg: dict) -> dict:
     os.environ.setdefault('KUBECONFIG', '/home/lhm/.kube/config')
 
     # 自动定位与正在运行的 r3-assure 实例同源的不可变 release 目录，确保源码哈希 100% 匹配
+    # 兼容两种 release 目录布局：2026-12-01 整理后的 services/cnf_agent/runtime/（新）
+    # 与此前已部署的 services/cnf_agent/（旧）；同一 release 内优先新布局。
+    layouts = (('services/cnf_agent/runtime', 'services.cnf_agent.runtime'),
+               ('services/cnf_agent', 'services.cnf_agent'))
+
+    def release_package(path: Path):
+        return next((pkg for rel, pkg in layouts if (path / rel / 'assure_instance.py').is_file()), None)
+
     release_root = Path('/home/lhm/.work/r3-functions/assure/releases')
     candidates = sorted(
-        [p for p in release_root.iterdir() if (p / 'services/cnf_agent/assure_instance.py').is_file()],
+        [p for p in release_root.iterdir() if release_package(p)],
         key=lambda p: p.stat().st_mtime,
         reverse=True,
     )
     if not candidates:
         raise RuntimeError('未找到 assure release 源码目录')
     sys.path.insert(0, str(candidates[0]))
+    package = release_package(candidates[0])
 
-    from services.cnf_agent.assure_instance import load
-    from services.cnf_agent.assure_profile import PROFILE
-    from services.cnf_agent.assure_targets import numeric_targets
-    from services.cnf_agent.function_instance import now
+    load = importlib.import_module(f'{package}.assure_instance').load
+    PROFILE = importlib.import_module(f'{package}.assure_profile').PROFILE
+    numeric_targets = importlib.import_module(f'{package}.assure_targets').numeric_targets
+    now = importlib.import_module(f'{package}.function_instance').now
 
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     api = cfg['assure_url'].rstrip('/')

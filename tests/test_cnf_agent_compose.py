@@ -8,11 +8,11 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from types import SimpleNamespace
 import json
-from services.cnf_agent.compose_contracts import ComposeGoal,ComposeExtraction,ComposeReply
-from services.cnf_agent.compose_tools import ComposeTools
-from services.cnf_agent.compose_workflow import ComposeWorkflow
-from services.cnf_agent.memory import Memory
-from services.cnf_agent.schemas import Source,Phase
+from services.cnf_agent.runtime.compose_contracts import ComposeGoal,ComposeExtraction,ComposeReply
+from services.cnf_agent.legacy.compose_tools import ComposeTools
+from services.cnf_agent.legacy.compose_workflow import ComposeWorkflow
+from services.cnf_agent.runtime.memory import Memory
+from services.cnf_agent.runtime.schemas import Source,Phase
 
 ROOT=Path(__file__).resolve().parents[1]
 item=importlib.util.spec_from_file_location('compose_test_runtime',ROOT/'scripts/cnf-compose-runtime.py')
@@ -43,7 +43,7 @@ class ComposeTests(unittest.TestCase):
         self.assertEqual(manager['securityContext']['capabilities']['drop'],['ALL'])
 
     def test_retired_rpc_cannot_start_a_job_or_touch_runtime(self):
-        from services.cnf_agent import compose_worker
+        from services.cnf_agent.legacy import compose_worker
         for command,args in [('execute',{'mode':'compose'}),('online_start',{}),('online_preview',{}),
                              ('online_update',{}),('feedback_start',{}),('feedback_test_start',{}),('feedback_submit',{})]:
             with self.subTest(command=command),patch.object(compose_worker.jobs,'start') as start,patch.object(compose_worker,'runtime') as current:

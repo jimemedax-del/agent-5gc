@@ -3,11 +3,11 @@ from datetime import datetime
 import importlib.util
 import math
 from pathlib import Path
-from .compose_contracts import ComposeObservation,ComposePlan,ComposeClock
-from .live_contracts import OperationSnapshot
-from .schemas import Check,OperationResult,fingerprint
+from ..runtime.compose_contracts import ComposeObservation,ComposePlan,ComposeClock
+from ..runtime.live_contracts import OperationSnapshot
+from ..runtime.schemas import Check,OperationResult,fingerprint
 
-_item=importlib.util.spec_from_file_location('agent_compose_policy',Path(__file__).resolve().parents[2]/'scripts/cnf-compose-policy.py')
+_item=importlib.util.spec_from_file_location('agent_compose_policy',Path(__file__).resolve().parents[3]/'scripts/cnf-compose-policy.py')
 policy=importlib.util.module_from_spec(_item);_item.loader.exec_module(policy)
 
 

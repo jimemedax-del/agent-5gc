@@ -10,17 +10,17 @@ from datetime import datetime, timedelta, timezone
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from services.cnf_agent.assure_function import AssureEngine, AssureFunction
-from services.cnf_agent.assure_instance import current
-from services.cnf_agent.assure_profile import register
-from services.cnf_agent.assure_targets import (
+from services.cnf_agent.runtime.assure_function import AssureEngine, AssureFunction
+from services.cnf_agent.runtime.assure_instance import current
+from services.cnf_agent.runtime.assure_profile import register
+from services.cnf_agent.runtime.assure_targets import (
     native_rates,
     numeric_targets,
     selected_source,
 )
-from services.cnf_agent.function_host import private_record
-from services.cnf_agent.function_instance import PROFILE, RecordStore, now
-from services.cnf_agent.function_mutations import MutatingFunctionInstance
+from services.cnf_agent.runtime.function_host import private_record
+from services.cnf_agent.runtime.function_instance import PROFILE, RecordStore, now
+from services.cnf_agent.runtime.function_mutations import MutatingFunctionInstance
 
 
 class FakeBackend:
@@ -84,7 +84,7 @@ class AssureTests(unittest.TestCase):
         self.basis = self.store.put({'version': 'unit-controlled-basis', 'mode': 'observed', 'scope': 'fake-actuator-only', 'window': {'unit': True}})
         self.binding = self.engine.register_binding('unit-business', 'urn:uuid:unit', self.basis['ref'])
         self.instance = MutatingFunctionInstance(self.store, self.profile['implementation_ref'], 'assure', AssureFunction(self.engine))
-        for name in ('services.cnf_agent.assure_function.require_window',):
+        for name in ('services.cnf_agent.runtime.assure_function.require_window',):
             mock = patch(name);mock.start();self.addCleanup(mock.stop)
 
     def request(self, task='unit-assure', mode='apply', bandwidth=None, latency=None, scope_kind='selector_aggregate',

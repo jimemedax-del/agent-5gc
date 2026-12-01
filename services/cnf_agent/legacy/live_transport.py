@@ -11,7 +11,7 @@ import sys
 import zipfile
 
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 INSTALLER = r'''
 import base64, hashlib, io, json, os, pathlib, zipfile
 data = json.load(__import__('sys').stdin)
@@ -42,8 +42,8 @@ print(json.dumps({'ok': True, 'value': {'release_id': digest}}))
 def bundle(root=ROOT):
     files = [path for directory in ('scripts', 'infra', 'tests')
              for path in (root / directory).rglob('*') if path.is_file() and '__pycache__' not in path.parts]
-    files += [root / 'services/cnf_agent/live_worker.py']
-    compose_worker = root / 'services/cnf_agent/compose_worker.py'
+    files += [root / 'services/cnf_agent/legacy/live_worker.py']
+    compose_worker = root / 'services/cnf_agent/legacy/compose_worker.py'
     if compose_worker.is_file():
         files.append(compose_worker)
     stream = io.BytesIO()
@@ -99,6 +99,6 @@ class SshTransport:
         if command not in ('inspect', 'preview', 'execute', 'result'):
             raise ValueError('Unsupported live tool')
         source = ("import pathlib, runpy; path=pathlib.Path.home()/'.work/cnf-agent-f3a/releases'/"
-                  + repr(self.release_id) + "/'services/cnf_agent/live_worker.py'; runpy.run_path(str(path),run_name='__main__')")
+                  + repr(self.release_id) + "/'services/cnf_agent/legacy/live_worker.py'; runpy.run_path(str(path),run_name='__main__')")
         return self._python(source, {'command': command, 'arguments': arguments},
                             timeout=150 if command == 'inspect' else 30)

@@ -18,7 +18,7 @@ from .readonly import NoRedirect, numeric_sources_valid
 from .schemas import Budget, Phase, fingerprint
 from .workflow import Workflow
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 CATALOG = ROOT / 'infra/cnfs/function-catalog.json'
 
 

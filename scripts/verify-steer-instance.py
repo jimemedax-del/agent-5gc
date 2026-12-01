@@ -95,14 +95,14 @@ def correlate_capture(decoded, transfers):
 
 
 def http_bodies_for_analysis(stream):
-    from services.cnf_agent.traffic_capture import http_bodies
+    from services.cnf_agent.runtime.traffic_capture import http_bodies
     return http_bodies(stream)
 
 
 def reanalyze(source, output):
     """Read the completed run; neither route changes nor probe traffic is issued."""
     import sqlite3
-    from services.cnf_agent.traffic_capture import decode_capture
+    from services.cnf_agent.runtime.traffic_capture import decode_capture
     basis = json.loads((source / 'basis.json').read_text())
     point = json.loads((source / 'capture-point.json').read_text())
     transfers = [json.loads(p.read_text()) for p in sorted(source.glob('transfer-*.json'))]
@@ -143,10 +143,10 @@ def main():
     args.out.mkdir(parents=True, exist_ok=False)
     deployment = json.loads(args.deployment.read_text())
     sys.path.insert(0, deployment['release'])
-    from services.cnf_agent.function_host import private_record
-    from services.cnf_agent.function_instance import PROFILE, RecordStore, now
-    from services.cnf_agent.http_steering import SteeringEngine
-    from services.cnf_agent.traffic_capture import decode_capture
+    from services.cnf_agent.runtime.function_host import private_record
+    from services.cnf_agent.runtime.function_instance import PROFILE, RecordStore, now
+    from services.cnf_agent.runtime.http_steering import SteeringEngine
+    from services.cnf_agent.runtime.traffic_capture import decode_capture
     if args.analyze_existing:
         report = reanalyze(args.analyze_existing.resolve(strict=True), args.out)
         print(json.dumps({'passed': report['passed'], 'analysis_mode': report['analysis_mode']}))

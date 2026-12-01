@@ -16,7 +16,7 @@ import time
 from typing import Any
 from uuid import uuid4
 
-from ..deepseek import DeepSeekSettings
+from ..runtime.deepseek import DeepSeekSettings
 from .catalog import build_r3_catalog
 from .contracts import (
     CapacityItem,
@@ -876,33 +876,28 @@ class OrchestratorWebBackend:
     # ---- K8s 动态容器只读查询与受控启停/迁移 ----
     def _k8s_driver(self) -> K8sRuntimeDriver:
         cfg = self.kubeconfig if self.kubeconfig.is_absolute() else (REPO_ROOT / self.kubeconfig)
-        return K8sRuntimeDriver(kubeconfig=cfg)
+        return K8sRuntimeDriver(kubeconfig_path=cfg)
 
     def k8s_status(self) -> dict[str, Any]:
         if not self.enabled:
             return {
                 'available': False, 'reason': '回放模式不可连接集群',
-                'videoActive': True, 'videoNode': 'ran-test',
-                'cpuReservedM': 450, 'cpuSavedPct': 0.0, 'functions': {},
+                'videoActive': None, 'videoNode': None,
+                'cpuReservedM': None, 'cpuSavedPct': None, 'functions': {},
             }
         try:
             driver = self._k8s_driver()
-            statuses = driver.get_all_function_statuses()
+            statuses = driver.list_function_status()
             vid = statuses.get('video_process')
-            id_st = statuses.get('identify')
-            st_st = statuses.get('steer')
-            cpu_m = (
-                (100 if id_st and id_st.ready_replicas > 0 else 0)
-                + (100 if st_st and st_st.ready_replicas > 0 else 0)
-                + (250 if vid and vid.ready_replicas > 0 else 0)
-            )
+            # 未就绪副本仍有资源请求，不能把未就绪当作已经释放预留。
+            cpu_m = sum(st.cpu_request_m * st.replicas_desired for st in statuses.values())
             saved_pct = round((450 - cpu_m) / 450 * 100.0, 1)
             fn_map = {}
             for k, st in statuses.items():
                 fn_map[k] = {
-                    'ready': st.ready_replicas > 0,
-                    'readyReplicas': st.ready_replicas,
-                    'desiredReplicas': st.desired_replicas,
+                    'ready': st.ready and st.replicas_ready > 0,
+                    'readyReplicas': st.replicas_ready,
+                    'desiredReplicas': st.replicas_desired,
                     'nodeName': st.node_name,
                     'podName': st.pod_name,
                     'phase': st.phase,
@@ -911,8 +906,8 @@ class OrchestratorWebBackend:
                 }
             return {
                 'available': True,
-                'videoActive': bool(vid and vid.ready_replicas > 0),
-                'videoNode': (vid.node_name if vid and vid.node_name else 'ran-test'),
+                'videoActive': bool(vid and vid.replicas_desired > 0),
+                'videoNode': vid.node_name if vid else None,
                 'cpuReservedM': cpu_m,
                 'cpuSavedPct': saved_pct,
                 'functions': fn_map,
@@ -921,10 +916,10 @@ class OrchestratorWebBackend:
             return {
                 'available': False,
                 'reason': str(exc)[:200],
-                'videoActive': True,
-                'videoNode': 'ran-test',
-                'cpuReservedM': 450,
-                'cpuSavedPct': 0.0,
+                'videoActive': None,
+                'videoNode': None,
+                'cpuReservedM': None,
+                'cpuSavedPct': None,
                 'functions': {},
             }
 
@@ -940,19 +935,19 @@ class OrchestratorWebBackend:
             if self.active_job_id and self.jobs[self.active_job_id]['status'] == 'running':
                 raise RuntimeError('当前有编排任务运行中，请稍后再操作容器。')
         driver = self._k8s_driver()
-        before = driver.get_function_status('video_process')
+        before = driver.list_function_status()['video_process']
         if action == 'toggle_video':
-            if before.ready_replicas > 0:
-                res = driver.scale_down('video_process')
-                msg = f'边缘视频处理已休眠（释放资源，耗时 {res.elapsed_ms / 1000.0:.2f} s）'
+            if before.replicas_desired > 0:
+                res = driver.scale_function('video_process', 0)
+                msg = f'边缘视频处理已休眠（释放资源，耗时 {res.elapsed_s:.2f} s）'
             else:
                 target_node = before.node_name or 'ran-test'
-                res = driver.ensure_running('video_process', target_node)
-                msg = f'边缘视频处理已在 {NODE_LABELS.get(target_node, target_node)} 唤醒（耗时 {res.elapsed_ms / 1000.0:.2f} s）'
+                res = driver.ensure_function_on_node('video_process', target_node)
+                msg = f'边缘视频处理已在 {NODE_LABELS.get(target_node, target_node)} 唤醒（耗时 {res.elapsed_s:.2f} s）'
         else:
             current_node = before.node_name or 'ran-test'
             target_node = 'lhm-virtual-machine' if current_node == 'ran-test' else 'ran-test'
-            res = driver.ensure_running('video_process', target_node)
-            msg = f'边缘视频处理已迁移至 {NODE_LABELS.get(target_node, target_node)}（耗时 {res.elapsed_ms / 1000.0:.2f} s）'
+            res = driver.ensure_function_on_node('video_process', target_node)
+            msg = f'边缘视频处理已迁移至 {NODE_LABELS.get(target_node, target_node)}（耗时 {res.elapsed_s:.2f} s）'
         status = self.k8s_status()
-        return {'ok': True, 'message': msg, 'elapsedMs': res.elapsed_ms, 'k8s': status}
+        return {'ok': True, 'message': msg, 'elapsedMs': round(res.elapsed_s * 1000), 'k8s': status}

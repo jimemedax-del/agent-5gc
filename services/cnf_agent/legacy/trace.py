@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from .schemas import Session
+from ..runtime.schemas import Session
 
 
 LABELS = {

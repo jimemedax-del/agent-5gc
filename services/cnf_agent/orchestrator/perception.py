@@ -20,7 +20,7 @@ import sys
 from typing import Any, Callable
 from urllib.request import ProxyHandler, build_opener
 
-from ..readonly import NoRedirect
+from ..runtime.readonly import NoRedirect
 from .catalog import R3_INSTANCE_ENDPOINTS, build_r3_catalog
 from .contracts import (
     CapacityItem,

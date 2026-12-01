@@ -4,8 +4,8 @@ import hashlib
 import json
 import math
 
-from .live_contracts import LiveObservation, LivePlan, LivePreview, OperationSnapshot, PolicyExtraction
-from .schemas import Check, OperationResult, fingerprint
+from ..runtime.live_contracts import LiveObservation, LivePlan, LivePreview, OperationSnapshot, PolicyExtraction
+from ..runtime.schemas import Check, OperationResult, fingerprint
 
 
 class LiveTools:

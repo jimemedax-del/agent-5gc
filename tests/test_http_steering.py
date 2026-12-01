@@ -13,8 +13,8 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from services.cnf_agent.function_instance import RecordStore
-from services.cnf_agent.http_steering import SteeringConflict, SteeringEngine, data_server
+from services.cnf_agent.runtime.function_instance import RecordStore
+from services.cnf_agent.runtime.http_steering import SteeringConflict, SteeringEngine, data_server
 
 
 def body():

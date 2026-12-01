@@ -77,7 +77,7 @@ def main():
     args.out.mkdir(parents=True, exist_ok=False)
     deployment = json.loads(args.deployment.read_text())
     os.sys.path.insert(0, deployment['release'])
-    from services.cnf_agent.function_instance import RecordStore
+    from services.cnf_agent.runtime.function_instance import RecordStore
     store = RecordStore(deployment['state'])
     entry = Path(deployment['release']) / 'scripts/cnf-identify-instance.py'
     instance = [os.sys.executable, str(entry), '--state', deployment['state']]

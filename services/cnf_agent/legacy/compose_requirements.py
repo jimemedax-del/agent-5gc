@@ -1,7 +1,7 @@
 """Validate source ownership and limited TCP goals before any network tool."""
 import re
-from .live_requirements import belongs_to_user,bound_matches,time_matches,common_or_owned,TIME_ROLES
-from .readonly import numeric_sources_valid
+from ..runtime.live_requirements import belongs_to_user,bound_matches,time_matches,common_or_owned,TIME_ROLES
+from ..runtime.readonly import numeric_sources_valid
 
 
 def assess(requirement,messages,*,online=False):

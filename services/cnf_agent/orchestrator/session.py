@@ -18,7 +18,7 @@ import sqlite3
 from typing import Any, Callable
 from uuid import uuid4
 
-from ..schemas import Contract
+from ..runtime.schemas import Contract
 from .contracts import (
     BusinessIntent,
     ChainStepDraft,

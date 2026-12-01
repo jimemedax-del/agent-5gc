@@ -17,5 +17,5 @@ class ComposeTransport(SshTransport):
         if command not in ('inspect','preview','execute','result','online_start','online_preview','online_observe','online_update',
                 'feedback_start','feedback_test_start','feedback_observe','feedback_submit'):raise ValueError('Unsupported composition tool')
         source=("import pathlib,runpy; p=pathlib.Path.home()/'.work/cnf-agent-f3a/releases'/"+repr(self.release_id)+
-                "/'services/cnf_agent/compose_worker.py'; runpy.run_path(str(p),run_name='__main__')")
+                "/'services/cnf_agent/legacy/compose_worker.py'; runpy.run_path(str(p),run_name='__main__')")
         return self._python(source,{'command':command,'arguments':arguments},timeout=150 if command=='inspect' else 30)

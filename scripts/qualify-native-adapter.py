@@ -23,9 +23,9 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from services.cnf_agent.experiment_window import ExperimentWindow
+from services.cnf_agent.runtime.experiment_window import ExperimentWindow
 
-FILES = ['services/cnf_agent/' + name for name in ['__init__.py', 'function_instance.py', 'function_host.py',
+FILES = ['services/cnf_agent/__init__.py'] + ['services/cnf_agent/runtime/' + name for name in ['__init__.py', 'function_instance.py', 'function_host.py',
     'traffic_capture.py', 'native_pfcp.py', 'native_qos_backend.py', 'experiment_window.py']]
 FILES += ['scripts/qualify-native-adapter.py', 'scripts/upf-runtime.py', 'infra/upf/native-qos-development.json']
 FILES += list(json.loads((ROOT / 'infra/upf/native-qos-development.json').read_text())['fileHashesLF'])
@@ -72,9 +72,9 @@ def save(path, value):
 
 
 def worker(path):
-    from services.cnf_agent.function_host import private_record
-    from services.cnf_agent.function_instance import RecordStore, now
-    from services.cnf_agent.native_qos_backend import NativeBackend, require_window
+    from services.cnf_agent.runtime.function_host import private_record
+    from services.cnf_agent.runtime.function_instance import RecordStore, now
+    from services.cnf_agent.runtime.native_qos_backend import NativeBackend, require_window
     config = json.loads(path.read_text());root = Path(config['root'])
     if root.resolve() != (Path.home() / '.work/r3-functions/assure/qualification' / config['run_id']).resolve():
         raise ValueError('Unexpected qualification namespace')
@@ -182,8 +182,8 @@ def worker(path):
     result = {'version': 'r3-native-actuator-qualification-v1', 'mode': config['mode'], 'passed': passed and not errors and preserved and restored,
         'core_identity_unchanged': preserved, 'native_class_baseline_restored': restored, 'remaining_attempts': remaining,
         'policies': [p['ref'] for p in policies], 'cleanup': cleanup, 'errors': errors,
-        'backend_source_sha256': hashlib.sha256((ROOT / 'services/cnf_agent/native_qos_backend.py').read_bytes()).hexdigest(),
-        'parser_source_sha256': hashlib.sha256((ROOT / 'services/cnf_agent/native_pfcp.py').read_bytes()).hexdigest(),
+        'backend_source_sha256': hashlib.sha256((ROOT / 'services/cnf_agent/runtime/native_qos_backend.py').read_bytes()).hexdigest(),
+        'parser_source_sha256': hashlib.sha256((ROOT / 'services/cnf_agent/runtime/native_pfcp.py').read_bytes()).hexdigest(),
         'measurements': measurements, 'assure_interface_verified': False, 'formal_two_gates_evaluated': False, 'recorded_at': now()}
     save(root / 'after.json', after);save(root / 'summary.json', result)
     with zipfile.ZipFile(root / 'evidence.zip', 'x', zipfile.ZIP_DEFLATED) as archive:

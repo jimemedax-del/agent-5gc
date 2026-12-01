@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 import unittest
 
-from services.cnf_agent.deepseek import DeepSeekSettings
+from services.cnf_agent.runtime.deepseek import DeepSeekSettings
 from services.cnf_agent.orchestrator import (
     CapacityItem,
     ClusterPerceptor,

@@ -12,9 +12,9 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from services.cnf_agent.experiment_window import ExperimentWindow
+from services.cnf_agent.runtime.experiment_window import ExperimentWindow
 
-FILES = ['services/cnf_agent/' + name for name in [
+FILES = ['services/cnf_agent/__init__.py'] + ['services/cnf_agent/runtime/' + name for name in [
     '__init__.py', 'traffic_capture.py', 'function_instance.py', 'function_host.py', 'function_json.py',
     'function_mutations.py', 'http_traffic_candidate.py', 'http_steering.py', 'steer_function.py',
     'steer_profile.py', 'steer_instance.py']]

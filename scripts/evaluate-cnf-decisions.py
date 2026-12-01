@@ -12,11 +12,11 @@ import sys
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from services.cnf_agent.decision_baselines import DecisionRules, CurrentMessageProvider
-from services.cnf_agent.decision_eval import DecisionTransport, make_workflow, run_turn, score_turn
-from services.cnf_agent.deepseek import DeepSeekProvider, DeepSeekSettings
-from services.cnf_agent.memory import Memory
-from services.cnf_agent.trace import export_events
+from services.cnf_agent.legacy.decision_baselines import DecisionRules, CurrentMessageProvider
+from services.cnf_agent.legacy.decision_eval import DecisionTransport, make_workflow, run_turn, score_turn
+from services.cnf_agent.runtime.deepseek import DeepSeekProvider, DeepSeekSettings
+from services.cnf_agent.runtime.memory import Memory
+from services.cnf_agent.legacy.trace import export_events
 
 METHODS=('fixed_rules','history_rules','ordinary_llm','full')
 DEFAULT=ROOT/'tests/fixtures/cnf-agent-decisions-v1'

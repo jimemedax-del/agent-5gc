@@ -9,8 +9,8 @@ from pathlib import Path
 import struct
 import unittest
 
-from services.cnf_agent.native_pfcp import decode
-from services.cnf_agent.native_qos_backend import NativeBackend, native_classes
+from services.cnf_agent.runtime.native_pfcp import decode
+from services.cnf_agent.runtime.native_qos_backend import NativeBackend, native_classes
 
 
 def packet(kind, sequence, cause=None, reverse=False):

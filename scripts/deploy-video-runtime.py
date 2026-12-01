@@ -11,7 +11,7 @@ import sys
 from uuid import uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from services.cnf_agent.experiment_window import ExperimentWindow
+from services.cnf_agent.runtime.experiment_window import ExperimentWindow
 
 PREPARE = r'''
 import hashlib,json,pathlib

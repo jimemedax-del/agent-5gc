@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from services.cnf_agent.experiment_window import ExperimentWindow
+from services.cnf_agent.runtime.experiment_window import ExperimentWindow
 
 DEPENDENCIES = r'''
 import json,pathlib,sqlite3

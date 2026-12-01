@@ -11,13 +11,13 @@ from uuid import uuid4
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
-from services.cnf_agent.compose_tools import ComposeTools,policy
-from services.cnf_agent.compose_transport import ComposeTransport
-from services.cnf_agent.compose_workflow import ComposeWorkflow
-from services.cnf_agent.deepseek import DeepSeekProvider,DeepSeekSettings
-from services.cnf_agent.memory import Memory
-from services.cnf_agent.schemas import Phase
-from services.cnf_agent.trace import export_events,summary
+from services.cnf_agent.legacy.compose_tools import ComposeTools,policy
+from services.cnf_agent.legacy.compose_transport import ComposeTransport
+from services.cnf_agent.legacy.compose_workflow import ComposeWorkflow
+from services.cnf_agent.runtime.deepseek import DeepSeekProvider,DeepSeekSettings
+from services.cnf_agent.runtime.memory import Memory
+from services.cnf_agent.runtime.schemas import Phase
+from services.cnf_agent.legacy.trace import export_events,summary
 
 
 def write(path,value):

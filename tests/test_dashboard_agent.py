@@ -1,16 +1,19 @@
 """Regression checks for R3 orchestrator Web backend, security guards, and HTTP routes."""
 from http.server import ThreadingHTTPServer
+from dataclasses import replace
 import json
 from pathlib import Path
 import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from services.cluster_dashboard.server import Store, handler
 from services.cnf_agent.orchestrator.web_backend import OrchestratorWebBackend
+from services.cnf_agent.orchestrator.k8s_runtime import FunctionPodStatus, LifecycleActionResult
 
 
 class OrchestratorWebBackendTests(unittest.TestCase):
@@ -117,6 +120,79 @@ class OrchestratorWebBackendTests(unittest.TestCase):
         dumped = json.dumps(self.backend.state(), ensure_ascii=False)
         self.assertNotIn('api_key', dumped)
         self.assertNotIn('kubeconfig', dumped)
+
+    def _function_statuses(self):
+        return {
+            kind: FunctionPodStatus(
+                kind=kind, deployment=deployment, pod_name=deployment + '-1',
+                node_name='ran-test' if kind == 'video_process' else 'lhm-virtual-machine',
+                pod_ip='10.42.0.10', phase='Running', ready=True,
+                replicas_desired=1, replicas_ready=1, cpu_request_m=cpu, mem_request_mi=mem,
+            )
+            for kind, deployment, cpu, mem in [
+                ('identify', 'r3-identify', 100, 64),
+                ('steer', 'r3-steer', 100, 64),
+                ('video_process', 'r3-video', 250, 128),
+            ]
+        }
+
+    @patch('services.cnf_agent.orchestrator.web_backend.K8sRuntimeDriver', autospec=True)
+    def test_k8s_status_uses_runtime_contract_and_counts_unready_reservations(self, factory):
+        statuses = self._function_statuses()
+        factory.return_value.list_function_status.return_value = statuses
+        status = self.backend.k8s_status()
+        factory.assert_called_once_with(kubeconfig_path=self.backend.kubeconfig.resolve())
+        self.assertTrue(status['available'])
+        self.assertEqual(status['functions']['video_process']['readyReplicas'], 1)
+        self.assertEqual(status['cpuReservedM'], 450)
+        # A pending replica still requests CPU; it is neither ready nor sleeping.
+        statuses['video_process'] = replace(statuses['video_process'], ready=False, replicas_ready=0)
+        status = self.backend.k8s_status()
+        self.assertFalse(status['functions']['video_process']['ready'])
+        self.assertTrue(status['videoActive'])
+        self.assertEqual(status['cpuReservedM'], 450)
+        statuses['video_process'] = replace(statuses['video_process'], replicas_desired=2)
+        self.assertEqual(self.backend.k8s_status()['cpuReservedM'], 700)
+        statuses['video_process'] = replace(statuses['video_process'], replicas_desired=0, cpu_request_m=0)
+        status = self.backend.k8s_status()
+        self.assertFalse(status['videoActive'])
+        self.assertEqual(status['cpuReservedM'], 200)
+        self.assertEqual(status['cpuSavedPct'], 55.6)
+
+    @patch('services.cnf_agent.orchestrator.web_backend.K8sRuntimeDriver', autospec=True)
+    def test_k8s_unavailable_does_not_invent_running_state(self, factory):
+        factory.side_effect = RuntimeError('cluster unavailable')
+        for backend in [self.backend, OrchestratorWebBackend(enabled=False)]:
+            status = backend.k8s_status()
+            self.assertFalse(status['available'])
+            self.assertIsNone(status['videoActive'])
+            self.assertIsNone(status['cpuReservedM'])
+            self.assertEqual(status['functions'], {})
+
+    @patch('services.cnf_agent.orchestrator.web_backend.K8sRuntimeDriver', autospec=True)
+    def test_k8s_actions_use_runtime_methods_and_convert_elapsed_seconds(self, factory):
+        driver = factory.return_value
+        statuses = self._function_statuses()
+        driver.list_function_status.return_value = statuses
+        result = LifecycleActionResult(
+            kind='video_process', deployment='r3-video', action='scaled_down',
+            previous_node='ran-test', target_node=None, previous_replicas=1,
+            target_replicas=0, pod_ip=None, ready=True, elapsed_s=1.25,
+        )
+        driver.scale_function.return_value = result
+        driver.ensure_function_on_node.return_value = result
+        # Even an unready desired replica must be scaled down, rather than woken.
+        statuses['video_process'] = replace(statuses['video_process'], ready=False, replicas_ready=0)
+        response = self.backend.k8s_action({'action': 'toggle_video'})
+        driver.scale_function.assert_called_once_with('video_process', 0)
+        self.assertEqual(response['elapsedMs'], 1250)
+        self.assertIn('1.25 s', response['message'])
+        statuses['video_process'] = replace(statuses['video_process'], replicas_desired=0, node_name=None)
+        self.backend.k8s_action({'action': 'toggle_video'})
+        driver.ensure_function_on_node.assert_called_with('video_process', 'ran-test')
+        statuses['video_process'] = replace(statuses['video_process'], replicas_desired=1, node_name='ran-test')
+        self.backend.k8s_action({'action': 'migrate_video'})
+        driver.ensure_function_on_node.assert_called_with('video_process', 'lhm-virtual-machine')
 
 
 class AgentHttpTests(unittest.TestCase):

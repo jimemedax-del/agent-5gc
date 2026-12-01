@@ -9,7 +9,7 @@ import subprocess
 import sys
 from uuid import uuid4
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 NODES = {'lhm-virtual-machine', 'worker-upf', 'ran-test'}
 COLLECTOR = Path(__file__).with_name('native_qos_collect.py')
 

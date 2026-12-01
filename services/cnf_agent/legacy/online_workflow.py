@@ -4,11 +4,11 @@ import re
 from uuid import uuid4
 from .compose_requirements import assess
 from .compose_tools import policy,ComposeTools
-from .online_contracts import OnlineReply,OnlineSession,OnlineReceipt
-from .live_contracts import OperationSnapshot
-from .compose_contracts import ComposeObservation,ComposePlan
-from .schemas import Budget,Message,Phase,Check,OperationResult,fingerprint
-from .workflow import Workflow,CallFailed,StopRun
+from ..runtime.online_contracts import OnlineReply,OnlineSession,OnlineReceipt
+from ..runtime.live_contracts import OperationSnapshot
+from ..runtime.compose_contracts import ComposeObservation,ComposePlan
+from ..runtime.schemas import Budget,Message,Phase,Check,OperationResult,fingerprint
+from ..runtime.workflow import Workflow,CallFailed,StopRun
 
 GRANT={'service_id':'download-test','from_max_mbps':8,'to_max_mbps':2}
 

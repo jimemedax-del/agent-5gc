@@ -38,15 +38,16 @@
   },
   "source_files": [
     "services/cnf_agent/__init__.py",
-    "services/cnf_agent/traffic_capture.py",
-    "services/cnf_agent/function_instance.py",
-    "services/cnf_agent/function_host.py",
-    "services/cnf_agent/function_json.py",
-    "services/cnf_agent/function_mutations.py",
-    "services/cnf_agent/http_traffic_candidate.py",
-    "services/cnf_agent/http_steering.py",
-    "services/cnf_agent/steer_function.py",
-    "services/cnf_agent/steer_profile.py",
-    "services/cnf_agent/steer_instance.py"
+    "services/cnf_agent/runtime/__init__.py",
+    "services/cnf_agent/runtime/traffic_capture.py",
+    "services/cnf_agent/runtime/function_instance.py",
+    "services/cnf_agent/runtime/function_host.py",
+    "services/cnf_agent/runtime/function_json.py",
+    "services/cnf_agent/runtime/function_mutations.py",
+    "services/cnf_agent/runtime/http_traffic_candidate.py",
+    "services/cnf_agent/runtime/http_steering.py",
+    "services/cnf_agent/runtime/steer_function.py",
+    "services/cnf_agent/runtime/steer_profile.py",
+    "services/cnf_agent/runtime/steer_instance.py"
   ]
 }

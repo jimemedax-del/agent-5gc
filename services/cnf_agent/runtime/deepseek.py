@@ -15,7 +15,7 @@ from .schemas import (
 )
 
 
-PROMPTS = Path(__file__).with_name('prompts')
+PROMPTS = Path(__file__).resolve().parent.parent / 'prompts'
 
 
 class DeepSeekSettings(Contract):

@@ -1,16 +1,13 @@
 """CNF Agent application; importing the package performs no network operations.
 
-Module responsibilities (existing paths are retained):
-  cli / workflow / functional: entry points, replay and R3 draft proposals.
-  schemas / *_contracts / *_requirements: data contracts and intent validation.
-  provider / deepseek / readonly: model access and read-only analysis.
-  memory / trace: sessions and evidence.
-  *_tools / *_transport / *_worker: controlled execution and historical receipts.
-  compose / online / feedback workflows: R2 experiments and offline evaluation.
-  *_baselines / decision_eval: experiment comparisons and scoring.
-  native_qos* / http_traffic_candidate / video_processing: R3 supporting tools.
-  identify_* / steer_* / video_* / assure_* / function_*: verified R3 host_worker function instances.
+Layout (reorganised 2026-12-01, see results/20261201-cnf-agent-folder-organization/manifest.md):
   orchestrator/: R3 Agent orchestration subpackage (v1 contracts, catalog, perception, planning, scheduling, feedback).
+  runtime/: modules imported or packaged by the orchestrator, the native assure instance and the
+            identify / steer / video containers (assure_* / identify_* / steer_* / video_* / function_*,
+            native_qos_backend / native_pfcp, schemas / *_contracts, provider / deepseek / readonly, memory, ...).
+  legacy/: R2-only modules kept for historical scripts, offline evaluation and regression tests
+           (cli, compose / live / online / feedback workflows, *_baselines, decision_eval, trace, native_qos, ...).
+  prompts/: prompt templates shared by runtime and legacy.
 
 Current handoff: docs/实施方案.md. R2 reference: docs/agent-development.md.
 """

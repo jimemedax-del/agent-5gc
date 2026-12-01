@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """R3 流量识别（identify）容器化启动入口。
 
-零侵入复用 services.cnf_agent.identify_function 的已验证识别逻辑，
+零侵入复用 services.cnf_agent.runtime.identify_function 的已验证识别逻辑，
 仅适配容器内 0.0.0.0 绑定与 Kubernetes Pod Downward API 元数据。
 """
 
@@ -15,9 +15,9 @@ import signal
 import socket
 import sys
 
-from services.cnf_agent.function_instance import FunctionInstance, RecordStore, now
-from services.cnf_agent.identify_function import IdentifyFunction
-from services.cnf_agent.identify_profile import register
+from services.cnf_agent.runtime.function_instance import FunctionInstance, RecordStore, now
+from services.cnf_agent.runtime.identify_function import IdentifyFunction
+from services.cnf_agent.runtime.identify_profile import register
 
 MAX_REQUEST_BYTES = 128 * 1024
 

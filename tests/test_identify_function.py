@@ -10,10 +10,10 @@ from tempfile import TemporaryDirectory
 import unittest
 import zipfile
 
-from services.cnf_agent.function_instance import FunctionInstance, RecordStore, PROFILE
-from services.cnf_agent.identify_function import IdentifyFunction
-from services.cnf_agent.identify_profile import register
-from services.cnf_agent.traffic_capture import decode_capture, http_bodies, reassemble
+from services.cnf_agent.runtime.function_instance import FunctionInstance, RecordStore, PROFILE
+from services.cnf_agent.runtime.identify_function import IdentifyFunction
+from services.cnf_agent.runtime.identify_profile import register
+from services.cnf_agent.runtime.traffic_capture import decode_capture, http_bodies, reassemble
 
 
 def packet(seq, payload=b'', flags=16, reverse=False):

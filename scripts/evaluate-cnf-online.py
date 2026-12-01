@@ -11,18 +11,18 @@ import time
 from uuid import uuid4
 
 ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT))
-from services.cnf_agent.compose_transport import ComposeTransport
-from services.cnf_agent.compose_tools import policy
-from services.cnf_agent.online_workflow import OnlineTools,OnlineWorkflow,GRANT
-from services.cnf_agent.deepseek import DeepSeekProvider,DeepSeekSettings
-from services.cnf_agent.memory import Memory
-from services.cnf_agent.schemas import Phase
-from services.cnf_agent.online_baselines import RuleProvider,SingleTurnProvider
-from services.cnf_agent.trace import export_events
-from services.cnf_agent.compose_requirements import assess
-from services.cnf_agent.online_workflow import permission
-from services.cnf_agent.schemas import Message
-from services.cnf_agent.provider import ProviderCallError
+from services.cnf_agent.legacy.compose_transport import ComposeTransport
+from services.cnf_agent.legacy.compose_tools import policy
+from services.cnf_agent.legacy.online_workflow import OnlineTools,OnlineWorkflow,GRANT
+from services.cnf_agent.runtime.deepseek import DeepSeekProvider,DeepSeekSettings
+from services.cnf_agent.runtime.memory import Memory
+from services.cnf_agent.runtime.schemas import Phase
+from services.cnf_agent.legacy.online_baselines import RuleProvider,SingleTurnProvider
+from services.cnf_agent.legacy.trace import export_events
+from services.cnf_agent.legacy.compose_requirements import assess
+from services.cnf_agent.legacy.online_workflow import permission
+from services.cnf_agent.runtime.schemas import Message
+from services.cnf_agent.runtime.provider import ProviderCallError
 
 
 def write(path,value):path.write_text(json.dumps(value,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
@@ -73,8 +73,8 @@ def negative_probes(t,op,observation,requests,out,stats):
                 for v in req:v.update(min_mbps=6,max_mbps=8)
             if name=='unauthorized':
                 # Keep original download ceiling, no authority to ask for its reduction.
-                from services.cnf_agent.online_contracts import OnlineExtraction
-                from services.cnf_agent.online_workflow import permission
+                from services.cnf_agent.runtime.online_contracts import OnlineExtraction
+                from services.cnf_agent.legacy.online_workflow import permission
                 policy.need(permission(OnlineExtraction(),()),'No concession source')
             if name=='changed-session':obs['bindings']['ue1']['session_id']='replacement-not-the-issued-session'
             plan=call('online_preview',{'requests':req,'observation':obs})
@@ -229,7 +229,7 @@ def main():
     for file in source_files:
         target=source_archive/file.relative_to(ROOT);target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(file,target)
     execution_files=[ROOT/'scripts'/('cnf-compose-'+name+'.py') for name in ('policy','fixture','runtime','online')]
-    execution_files += [ROOT/'services/cnf_agent/compose_worker.py',ROOT/'infra/cnfs/compose-experiment.json']
+    execution_files += [ROOT/'services/cnf_agent/legacy/compose_worker.py',ROOT/'infra/cnfs/compose-experiment.json']
     write(args.out/'metadata.json',{'route':'R2','stage':'R2.S5','release_id':t.release_id,'phase':args.phase,
         'spec_version':policy.spec()['version'],'first_round':str(args.first_round),'adapter':str(args.adapter),
         'model':{'provider':'deepseek','model':'deepseek-flash','thinking':'enabled','reasoning_effort':'high','output_limit':8192},

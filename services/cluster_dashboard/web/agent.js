@@ -31,11 +31,12 @@
     upfLoad: 0,
     targetLoad: 0,
     dualFlow: true,
-    videoActive: true,
+    k8sAvailable: false,
+    videoActive: null,
     videoAlpha: 1,
     videoNode: "ran-test",
-    cpuReservedM: 450,
-    cpuSavedPct: 0,
+    cpuReservedM: null,
+    cpuSavedPct: null,
     functions: {},
     metrics: {},
     selectedKey: null,
@@ -244,20 +245,31 @@
   async function refreshK8s() {
     try {
       const st = await api("/api/agent/k8s");
-      topo.videoActive = Boolean(st.videoActive);
-      topo.videoNode = st.videoNode || "ran-test";
-      topo.cpuReservedM = st.cpuReservedM ?? 450;
-      topo.cpuSavedPct = st.cpuSavedPct ?? 0;
-      topo.functions = st.functions || {};
-      updateUtilLabel();
-    } catch (_) {
-      // 集群不可达时保持默认显示，不阻断页面
+      applyK8sStatus(st);
+      showK8sNote(st.available ? "" : `容器状态未知：${st.reason || "集群不可达"}`);
+    } catch (err) {
+      applyK8sStatus({ available: false });
+      showK8sNote(`容器状态未知：${err.message}`);
     }
+  }
+
+  function applyK8sStatus(st) {
+    topo.k8sAvailable = st.available === true;
+    topo.videoActive = topo.k8sAvailable ? Boolean(st.videoActive) : null;
+    topo.videoNode = st.videoNode || "ran-test";
+    topo.cpuReservedM = st.cpuReservedM ?? null;
+    topo.cpuSavedPct = st.cpuSavedPct ?? null;
+    topo.functions = st.functions || {};
+    updateUtilLabel();
+    if (topo.selectedKey) showNodePopup(topo.selectedKey);
   }
 
   function updateUtilLabel() {
     const nodeText = topo.videoNode === "lhm-virtual-machine" ? "VM1" : "VM3";
-    $("#agent-topo-util").textContent = `功能 CPU 预留 ${topo.cpuReservedM}m · 节省 ${topo.cpuSavedPct}% · 边缘视频处理：${topo.videoActive ? nodeText : "休眠"}`;
+    const video = topo.functions.video_process;
+    $("#agent-topo-util").textContent = topo.k8sAvailable
+      ? `功能 CPU 预留 ${topo.cpuReservedM}m · 节省 ${topo.cpuSavedPct}% · 边缘视频处理：${topo.videoActive ? `${nodeText}（${video?.ready ? "运行中" : "未就绪"}）` : "休眠"}`
+      : "容器状态未知 · 资源预留未知";
   }
 
   function stopPolling() {
@@ -404,7 +416,7 @@
 
   function fnReady(key) {
     const fn = topo.functions?.[key];
-    if (!fn) return true;
+    if (!fn) return false;
     return Boolean(fn.ready);
   }
 
@@ -476,9 +488,9 @@
           title: "流量识别",
           rows: [
             "类别：网络功能（容器化）",
-            `节点：${f?.nodeName === "ran-test" ? "VM3 边缘节点" : "VM1 核心节点"}`,
-            `状态：${f ? `${f.readyReplicas}/${f.desiredReplicas} ${f.ready ? "运行中" : "未就绪"}` : "就绪"}`,
-            `配额：${f ? `${f.cpuRequestM}m CPU / ${f.memRequestMi}Mi` : "100m CPU / 64Mi"}`,
+            `节点：${f?.nodeName ? (f.nodeName === "ran-test" ? "VM3 边缘节点" : "VM1 核心节点") : "未知／未分配"}`,
+            `状态：${f ? `${f.readyReplicas}/${f.desiredReplicas} ${f.ready ? "运行中" : "未就绪"}` : "未知"}`,
+            `配额：${f ? `${f.cpuRequestM}m CPU / ${f.memRequestMi}Mi` : "未知"}`,
           ],
         };
       },
@@ -488,9 +500,9 @@
           title: "业务引导",
           rows: [
             "类别：网络功能（容器化）",
-            `节点：${f?.nodeName === "ran-test" ? "VM3 边缘节点" : "VM1 核心节点"}`,
-            `状态：${f ? `${f.readyReplicas}/${f.desiredReplicas} ${f.ready ? "运行中" : "未就绪"}` : "就绪"}`,
-            `配额：${f ? `${f.cpuRequestM}m CPU / ${f.memRequestMi}Mi` : "100m CPU / 64Mi"}`,
+            `节点：${f?.nodeName ? (f.nodeName === "ran-test" ? "VM3 边缘节点" : "VM1 核心节点") : "未知／未分配"}`,
+            `状态：${f ? `${f.readyReplicas}/${f.desiredReplicas} ${f.ready ? "运行中" : "未就绪"}` : "未知"}`,
+            `配额：${f ? `${f.cpuRequestM}m CPU / ${f.memRequestMi}Mi` : "未知"}`,
           ],
         };
       },
@@ -505,9 +517,9 @@
           title: "边缘视频处理",
           rows: [
             "类别：网络功能（支持休眠与迁移）",
-            `当前节点：${topo.videoActive ? nodeText : "已休眠释放"}`,
-            `状态：${topo.videoActive ? "1/1 运行中" : "0/0 休眠"}`,
-            `配额：${f ? `${f.cpuRequestM}m CPU / ${f.memRequestMi}Mi` : "250m CPU / 128Mi"}`,
+            `当前节点：${!topo.k8sAvailable ? "未知" : topo.videoActive ? (f?.nodeName ? nodeText : "未分配") : "已休眠释放"}`,
+            `状态：${f ? `${f.readyReplicas}/${f.desiredReplicas} ${f.ready ? "运行中" : f.desiredReplicas > 0 ? "未就绪" : "休眠"}` : "未知"}`,
+            `配额：${f ? `${f.cpuRequestM}m CPU / ${f.memRequestMi}Mi` : "未知"}`,
           ],
         };
       },
@@ -635,7 +647,7 @@
           25,
           topo.videoActive ? NF_COL : "#94a3b8",
           "边缘视频",
-          topo.videoActive ? "运行中" : "休眠",
+          !topo.k8sAvailable ? "未知" : topo.videoActive ? (topo.functions.video_process?.ready ? "运行中" : "未就绪") : "休眠",
           !topo.videoActive,
           topo.videoAlpha,
         );
@@ -832,13 +844,7 @@
     try {
       const res = await api("/api/agent/k8s/action", { action }, "POST");
       if (res.k8s) {
-        topo.videoActive = Boolean(res.k8s.videoActive);
-        topo.videoNode = res.k8s.videoNode || "ran-test";
-        topo.cpuReservedM = res.k8s.cpuReservedM ?? 450;
-        topo.cpuSavedPct = res.k8s.cpuSavedPct ?? 0;
-        topo.functions = res.k8s.functions || topo.functions;
-        updateUtilLabel();
-        if (topo.selectedKey) showNodePopup(topo.selectedKey);
+        applyK8sStatus(res.k8s);
       }
       showK8sNote(res.message || "操作已完成");
     } catch (err) {

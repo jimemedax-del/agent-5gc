@@ -8,8 +8,8 @@ from pathlib import Path
 import re
 from typing import Any, Protocol
 
-from ..deepseek import DeepSeekSettings
-from ..schemas import Contract
+from ..runtime.deepseek import DeepSeekSettings
+from ..runtime.schemas import Contract
 from .contracts import (
     BandwidthTarget,
     BusinessIntent,

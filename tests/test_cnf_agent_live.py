@@ -11,14 +11,14 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch, MagicMock
 
-from services.cnf_agent import live_worker
-from services.cnf_agent.live_contracts import OperationSnapshot, PolicyDemand, PolicyExtraction, PolicyReply
-from services.cnf_agent.live_tools import LiveTools, operation_result
-from services.cnf_agent.live_transport import SshTransport, TransportError, bundle
-from services.cnf_agent.live_workflow import LiveWorkflow
-from services.cnf_agent.memory import Memory
-from services.cnf_agent.schemas import Phase, Source
-from services.cnf_agent.trace import summary
+from services.cnf_agent.legacy import live_worker
+from services.cnf_agent.runtime.live_contracts import OperationSnapshot, PolicyDemand, PolicyExtraction, PolicyReply
+from services.cnf_agent.legacy.live_tools import LiveTools, operation_result
+from services.cnf_agent.legacy.live_transport import SshTransport, TransportError, bundle
+from services.cnf_agent.legacy.live_workflow import LiveWorkflow
+from services.cnf_agent.runtime.memory import Memory
+from services.cnf_agent.runtime.schemas import Phase, Source
+from services.cnf_agent.legacy.trace import summary
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -328,33 +328,33 @@ class LiveTests(unittest.TestCase):
             self.assertEqual(transport.calls,[])
 
     def test_live_cli_start_then_resume_needs_no_model_or_key(self):
-        from services.cnf_agent.cli import main
+        from services.cnf_agent.legacy.cli import main
         transport=Transport()
         req,text=demand_set()
         model=Model(req);model.close=MagicMock()
         db=Path(self.temp.name)/'cli.sqlite'
         base=['--db',str(db),'live']
         factory=lambda memory,provider,tools: LiveWorkflow(memory,provider,tools,now=lambda:AT)
-        with patch('services.cnf_agent.deepseek.DeepSeekSettings.load',return_value=object()), \
-             patch('services.cnf_agent.deepseek.DeepSeekProvider',return_value=model), \
-             patch('services.cnf_agent.live_transport.SshTransport',return_value=transport), \
-             patch('services.cnf_agent.live_workflow.LiveWorkflow',side_effect=factory),redirect_stdout(io.StringIO()):
+        with patch('services.cnf_agent.runtime.deepseek.DeepSeekSettings.load',return_value=object()), \
+             patch('services.cnf_agent.runtime.deepseek.DeepSeekProvider',return_value=model), \
+             patch('services.cnf_agent.legacy.live_transport.SshTransport',return_value=transport), \
+             patch('services.cnf_agent.legacy.live_workflow.LiveWorkflow',side_effect=factory),redirect_stdout(io.StringIO()):
             self.assertEqual(main(base+['--message',text]),0)
         with Memory(db) as memory:
             session_id=memory.db.execute('SELECT id FROM sessions').fetchone()['id']
         transport.running=False
-        with patch('services.cnf_agent.deepseek.DeepSeekSettings.load',side_effect=AssertionError('No key needed')), \
-             patch('services.cnf_agent.live_transport.SshTransport',return_value=transport), \
-             patch('services.cnf_agent.live_workflow.LiveWorkflow',side_effect=factory),redirect_stdout(io.StringIO()):
+        with patch('services.cnf_agent.runtime.deepseek.DeepSeekSettings.load',side_effect=AssertionError('No key needed')), \
+             patch('services.cnf_agent.legacy.live_transport.SshTransport',return_value=transport), \
+             patch('services.cnf_agent.legacy.live_workflow.LiveWorkflow',side_effect=factory),redirect_stdout(io.StringIO()):
             self.assertEqual(main(base+['--session',session_id,'--wait']),0)
         self.assertEqual(transport.calls.count('execute'),1)
         model.close.assert_called_once()
 
     def test_live_cli_rejects_replay_session_before_model_or_transport(self):
-        from services.cnf_agent.cli import main
-        from services.cnf_agent.schemas import Session
+        from services.cnf_agent.legacy.cli import main
+        from services.cnf_agent.runtime.schemas import Session
         self.memory.create(Session(id='replay'))
-        with patch('services.cnf_agent.deepseek.DeepSeekSettings.load') as settings,redirect_stderr(io.StringIO()):
+        with patch('services.cnf_agent.runtime.deepseek.DeepSeekSettings.load') as settings,redirect_stderr(io.StringIO()):
             code=main(['--db',str(Path(self.temp.name)/'agent.sqlite'),'live','--session','replay'])
         self.assertEqual(code,2)
         settings.assert_not_called()
@@ -410,7 +410,7 @@ class LiveTests(unittest.TestCase):
     def test_transport_uses_only_fixed_host_and_json_stdin(self):
         run=SimpleNamespace(returncode=0,stdout='{"ok":true,"value":{"status":"unknown"}}')
         transport=SshTransport('a'*64)
-        with patch('services.cnf_agent.live_transport.subprocess.run',return_value=run) as call:
+        with patch('services.cnf_agent.legacy.live_transport.subprocess.run',return_value=run) as call:
             transport.call('result',{'operation_id':'b'*32})
         args=call.call_args.args[0]
         self.assertIn('free5gc-vm-1',args)
@@ -425,7 +425,7 @@ class LiveTests(unittest.TestCase):
         import io,zipfile
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             names=archive.namelist()
-        self.assertIn('services/cnf_agent/live_worker.py',names)
+        self.assertIn('services/cnf_agent/legacy/live_worker.py',names)
         self.assertFalse(any('.work' in name or 'deepseek.local.json' in name for name in names))
 
 

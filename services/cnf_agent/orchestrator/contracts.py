@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 from pydantic import Field, model_validator
 
-from ..schemas import Contract, fingerprint
+from ..runtime.schemas import Contract, fingerprint
 
 FunctionKind = Literal['identify', 'steer', 'video_process', 'assure']
 UserSlot = Literal['ue1', 'ue2']

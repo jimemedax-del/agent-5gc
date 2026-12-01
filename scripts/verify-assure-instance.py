@@ -61,13 +61,13 @@ def _worker(config_path, owned_window):
     deployment = config['deployment'];release = Path(deployment['release']).resolve()
     release.relative_to(Path.home() / '.work/r3-functions/assure/releases')
     sys.path.insert(0, str(release))
-    from services.cnf_agent.assure_instance import load
-    from services.cnf_agent.assure_targets import numeric_targets
-    from services.cnf_agent.function_host import private_record
-    from services.cnf_agent.function_instance import PROFILE, now
-    from services.cnf_agent.function_json import object_schema
-    from services.cnf_agent.function_mutations import authorize_test_change
-    from services.cnf_agent.native_qos_backend import require_window
+    from services.cnf_agent.runtime.assure_instance import load
+    from services.cnf_agent.runtime.assure_targets import numeric_targets
+    from services.cnf_agent.runtime.function_host import private_record
+    from services.cnf_agent.runtime.function_instance import PROFILE, now
+    from services.cnf_agent.runtime.function_json import object_schema
+    from services.cnf_agent.runtime.function_mutations import authorize_test_change
+    from services.cnf_agent.runtime.native_qos_backend import require_window
 
     store, descriptor, profile, engine = load(Path(deployment['state']))
     url = deployment['control_url'];pairs, cases, measurements, cleanup, errors = [], [], [], [], []

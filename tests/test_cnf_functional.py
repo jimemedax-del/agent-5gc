@@ -10,13 +10,13 @@ import unittest
 from unittest.mock import Mock, patch
 
 from pydantic import ValidationError
-from services.cnf_agent.functional import (CATALOG, FunctionalWorkflow, FunctionalFixtureReader,
+from services.cnf_agent.runtime.functional import (CATALOG, FunctionalWorkflow, FunctionalFixtureReader,
     messages_ref, validate_proposal, preview_proposal)
-from services.cnf_agent.functional_contracts import (FunctionCatalog, FunctionalObservation,
+from services.cnf_agent.runtime.functional_contracts import (FunctionCatalog, FunctionalObservation,
     FunctionalProposal, FunctionalReply, FunctionalSession, FunctionalCheckInput)
-from services.cnf_agent.memory import Memory
-from services.cnf_agent.schemas import Message, Phase, Session, fingerprint
-from services.cnf_agent.trace import summary
+from services.cnf_agent.runtime.memory import Memory
+from services.cnf_agent.runtime.schemas import Message, Phase, Session, fingerprint
+from services.cnf_agent.legacy.trace import summary
 
 NOW = datetime(2026, 11, 19, 14, tzinfo=timezone.utc)
 
@@ -249,7 +249,7 @@ class FunctionDraftTests(unittest.TestCase):
                 FunctionalObservation.model_validate_json(json.dumps(value))
 
     def test_offline_cli_requires_no_provider_memory_or_cluster_and_refuses_overwrite(self):
-        from services.cnf_agent.cli import main
+        from services.cnf_agent.legacy.cli import main
         catalog, messages, observation, value = case()
         with tempfile.TemporaryDirectory() as folder:
             source, output = Path(folder) / 'input.json', Path(folder) / 'report.json'
@@ -257,7 +257,7 @@ class FunctionDraftTests(unittest.TestCase):
                     'observation': observation.model_dump(mode='json'), 'proposal': value}
             source.write_text(json.dumps(data), encoding='utf-8')
             arguments = ['functional-check', '--input', str(source), '--output', str(output), '--at', NOW.isoformat()]
-            with patch('services.cnf_agent.cli.Memory') as memory, patch('services.cnf_agent.functional.FunctionalReader.inspect_network') as reader, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            with patch('services.cnf_agent.legacy.cli.Memory') as memory, patch('services.cnf_agent.runtime.functional.FunctionalReader.inspect_network') as reader, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 self.assertEqual(main(arguments), 0)
                 saved = output.read_bytes()
                 self.assertEqual(main(arguments), 2)
@@ -295,13 +295,13 @@ class FunctionDraftTests(unittest.TestCase):
             self.assertTrue(preview.blockers)
 
     def test_functional_cli_refuses_cross_workflow_session_without_changing_it(self):
-        from services.cnf_agent.cli import main
+        from services.cnf_agent.legacy.cli import main
         with tempfile.TemporaryDirectory() as folder:
             db, config = Path(folder) / 'session.sqlite', Path(folder) / 'private.json'
             config.write_text(json.dumps({'api_key': 'test-only-private-key'}), encoding='utf-8')
             with Memory(db) as memory:
                 original = memory.create(Session(id='old-replay-session'))
-            with patch('services.cnf_agent.deepseek.DeepSeekProvider') as provider, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            with patch('services.cnf_agent.runtime.deepseek.DeepSeekProvider') as provider, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
                 self.assertEqual(main(['--db', str(db), 'functional', '--config', str(config),
                     '--session', original.id, '--message', 'UE1 视频']), 2)
             with Memory(db) as memory:
@@ -310,11 +310,11 @@ class FunctionDraftTests(unittest.TestCase):
             provider.return_value.close.assert_called_once()
 
     def test_invalid_output_budget_is_rejected_without_model_call_or_key_exposure(self):
-        from services.cnf_agent.cli import main
+        from services.cnf_agent.legacy.cli import main
         with tempfile.TemporaryDirectory() as folder:
             config = Path(folder) / 'private.json'
             config.write_text(json.dumps({'api_key': 'test-only-private-key'}), encoding='utf-8')
-            with patch('services.cnf_agent.deepseek.DeepSeekProvider') as provider, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as errors:
+            with patch('services.cnf_agent.runtime.deepseek.DeepSeekProvider') as provider, redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as errors:
                 self.assertEqual(main(['--db', str(Path(folder) / 'test.sqlite'), 'functional',
                     '--config', str(config), '--message', 'UE1 视频', '--max-output-tokens', '9000']), 2)
             provider.assert_not_called()

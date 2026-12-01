@@ -37,7 +37,9 @@
 
 | 路径 | 内容 |
 |---|---|
-| services/cnf_agent/ | Agent 应用、规划及执行适配 |
+| services/cnf_agent/ | Agent 应用入口与公共提示词（下设 `orchestrator/`、`runtime/`、`legacy/`） |
+| services/cnf_agent/runtime/ | R3 编排、原生保障实例与三类容器依赖的运行模块 |
+| services/cnf_agent/legacy/ | R2 历史模块，保留供历史脚本、离线评估与回归测试使用 |
 | services/cluster_dashboard/ | 观测台与受控发流 |
 | scripts/、infra/、tests/ | 工具、部署配置与检查；部分回归依赖历史固定样本 |
 | docs/、docs/history/ | 当前职责文档与历史实验正文 |

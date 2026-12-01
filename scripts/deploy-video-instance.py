@@ -13,9 +13,9 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from services.cnf_agent.experiment_window import ExperimentWindow
+from services.cnf_agent.runtime.experiment_window import ExperimentWindow
 
-FILES = ['services/cnf_agent/' + name for name in ['__init__.py', 'traffic_capture.py', 'function_instance.py',
+FILES = ['services/cnf_agent/__init__.py'] + ['services/cnf_agent/runtime/' + name for name in ['__init__.py', 'traffic_capture.py', 'function_instance.py',
     'function_host.py', 'function_json.py', 'function_mutations.py', 'function_resources.py',
     'function_measurements.py', 'media_tools.py', 'video_profile.py', 'video_function.py', 'video_instance.py']]
 FILES += ['scripts/cnf-video-instance.py', 'infra/functions/video-processing.json']

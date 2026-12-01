@@ -11,14 +11,14 @@ import unittest
 
 from pydantic import ValidationError
 
-from services.cnf_agent.memory import ConcurrentUpdate, Memory
-from services.cnf_agent.provider import ReplayFrame, ReplayProvider
-from services.cnf_agent.schemas import (
+from services.cnf_agent.runtime.memory import ConcurrentUpdate, Memory
+from services.cnf_agent.runtime.provider import ReplayFrame, ReplayProvider
+from services.cnf_agent.runtime.schemas import (
     Budget, Extraction, OperationResult, Phase, Plan, Requirement, Session, Source,
 )
-from services.cnf_agent.tools import SimulatedTools
-from services.cnf_agent.trace import export_events, summary
-from services.cnf_agent.workflow import Workflow
+from services.cnf_agent.runtime.tools import SimulatedTools
+from services.cnf_agent.legacy.trace import export_events, summary
+from services.cnf_agent.runtime.workflow import Workflow
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -309,7 +309,7 @@ class AgentTests(unittest.TestCase):
             export_events(events, output)
 
     def test_frozen_development_replays_match_expected_results(self):
-        from services.cnf_agent.cli import ReplayFile
+        from services.cnf_agent.legacy.cli import ReplayFile
 
         replay = ReplayFile.model_validate_json((ROOT / 'tests/fixtures/cnf-agent-replay.json').read_text(encoding='utf-8'))
         self.assertEqual(len(replay.scenarios), 11)

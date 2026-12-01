@@ -2,8 +2,8 @@
 
 Neither control receives case identifiers, expected answers, or model output.
 """
-from .compose_contracts import ComposeExtraction, ComposeReply, ComposeGoal
-from .online_contracts import OnlineExtraction, OnlineReply
+from ..runtime.compose_contracts import ComposeExtraction, ComposeReply, ComposeGoal
+from ..runtime.online_contracts import OnlineExtraction, OnlineReply
 from .online_baselines import RuleProvider
 
 

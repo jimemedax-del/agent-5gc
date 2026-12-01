@@ -15,7 +15,7 @@ from .function_json import parse_json, read_json
 from .function_mutations import MutatingFunctionInstance
 from .native_qos_backend import NativeBackend
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 
 
 def initialize(state, instance_id, settings, qualification_roots):

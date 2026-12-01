@@ -6,12 +6,12 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from services.cnf_agent.function_host import private_record
-from services.cnf_agent.function_instance import PROFILE, RecordStore
-from services.cnf_agent.function_mutations import MutatingFunctionInstance
-from services.cnf_agent.http_steering import SteeringEngine
-from services.cnf_agent.steer_function import SteerFunction
-from services.cnf_agent.steer_profile import register
+from services.cnf_agent.runtime.function_host import private_record
+from services.cnf_agent.runtime.function_instance import PROFILE, RecordStore
+from services.cnf_agent.runtime.function_mutations import MutatingFunctionInstance
+from services.cnf_agent.runtime.http_steering import SteeringEngine
+from services.cnf_agent.runtime.steer_function import SteerFunction
+from services.cnf_agent.runtime.steer_profile import register
 
 
 class SteerFunctionTests(unittest.TestCase):
@@ -124,7 +124,7 @@ class SteerFunctionTests(unittest.TestCase):
                 clock[0] = (datetime.fromisoformat(context['expires_at']) + timedelta(seconds=1)).isoformat()
             return self.readiness
         self.probe.side_effect = readiness
-        with patch('services.cnf_agent.function_mutations.now', side_effect=lambda: clock[0]):
+        with patch('services.cnf_agent.runtime.function_mutations.now', side_effect=lambda: clock[0]):
             value = self.instance.invoke(request)
         self.assertEqual((value['status'], value['change_state']), ('failed', 'none'), value)
         self.assertIsNone(self.engine.current(self.binding))

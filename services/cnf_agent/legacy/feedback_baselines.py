@@ -1,8 +1,8 @@
 """Same-evidence fixed feedback control; no task labels or canned network data."""
 from .online_baselines import RuleProvider
-from .feedback_contracts import FeedbackReply,FeedbackExtraction,Diagnosis,DiagnosisReply
+from ..runtime.feedback_contracts import FeedbackReply,FeedbackExtraction,Diagnosis,DiagnosisReply
 from .feedback_workflow import feedback
-from .schemas import Source
+from ..runtime.schemas import Source
 
 
 class FeedbackRules:
