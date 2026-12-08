@@ -9,7 +9,7 @@
 
 识别、引导、视频处理、原生保障四类独立功能实例已完成登记范围的部署、接口核对与真实 UE 验证；视频已在边缘处理并由业务 UE 接收，保障接口已验证原生下行预留／限速、多流共用上限、查询与撤销，见[实施方案](docs/实施方案.md#功能实例实现与验证)。现有 OAI UPF 与 10 Mbps 共享配置保持为开发底座。R3 编排新子包 `agent/services/cnf_agent/orchestrator/` 已完成完整 Agent 四要素骨架、并发护栏、真机执行驱动与纯 `kubeconfig` K8s 运行态驱动（41/41 离线回归通过），并于 2026-11-26 在真实三节点集群完成两项核心实网验证：① `R3.S4`／`R3.S6` 双链全功能实网闭环（DeepSeek 双链规划校验 → 双 UE 原生下行并发实测 UE1 5.570 Mbps ≥ 5.0 / UE2 3.719 Mbps ≤ 4.0，编排核验合计 78.64 s ≤ 2 分钟 → 边缘引导＋VM3 视频处理与 UE1 接收 → 全自动逆序撤场，见[全功能实网证据](results/20261126-r3-agent-full-chain/summary.json)）；② 三类动态业务功能容器化（[infra/containers/](infra/containers/README.md)）及纯 `kubeconfig`（零 SSH 运行态）时延感知选点＋按需启停对照实验（慢节点自动迁移 `r3-video` 耗时 5.75 s / 5.73 s，三阶段混合业务周期较静态常驻平均 CPU 预留节省 51.85%、内存预留节省 50.0%、有效利用率提升 +51.85 个百分点 ≥ 10%，见[容器编排与利用率证据](results/20261126-r3-k8s-ondemand-placement/summary.json)）。正式两关、同 UE 多业务独立保障及无线／严格时延 SLA 仍记为未验收。
 
-三类动态业务功能（`identify`、`steer`、`video`）已完成独立可复现 K8s 容器化并部署于 `r3-functions` 命名空间；原生保障适配器 `r3-assure-03` 按控制面常驻定位保持在 VM1 `host_worker` 运行。当前 Agent 使用 `agent/.venv` 与 `agent/requirements.txt`；根目录 `.venv` 继续服务于仓库工具与历史回归。
+三类动态业务功能（`identify`、`steer`、`video`）已完成独立可复现 K8s 容器化并部署于 `r3-functions` 命名空间；原生保障适配器 `r3-assure-03` 按控制面常驻定位保持在 VM1 `host_worker` 运行。当前 Agent 使用 `agent/.venv` 与 `agent/requirements.txt`；根目录 `.venv` 已按用户要求移除，仓库工具按所需依赖使用 `agent/.venv`，不再维护第二套本机环境。
 
 ## 开发必读
 
@@ -53,10 +53,10 @@
 
 ## 开发、运行与迁移
 
-日常开发进入 `agent/`。双击其中的 `setup-agent.cmd` 安装依赖，运行 `启动客户端.cmd` 打开工作台；根目录同名 CMD 只作转发入口。命令行在 `agent/` 下运行 `python -m services.cluster_dashboard.server`，或 `python -m services.cnf_agent.orchestrator plan --provider rule --message "UE1 视频下行不低于5 Mbps"`。
+日常开发进入 `agent/`。双击其中的 `setup-agent.cmd`，检查 Python、创建本机 `.venv`、安装固定依赖并执行 `pip check`；缺少 `config/model.local.json` 时从模板生成，不覆盖已有配置。完成认证配置后运行 `启动客户端.cmd` 打开工作台；命令行使用该目录 `.venv/Scripts/python.exe` 运行对应模块。
 
-默认运行配置为 `agent/config/agent-runtime.json`；本机可用被忽略的 `agent/config/runtime.local.json` 覆盖整份配置，也可通过 `CNF_AGENT_CONFIG` 显式指定。当前开发机的本机配置继续引用原 `.work/` 下的模型配置、kubeconfig、记录与日志，未移动私钥、密钥或运行状态。
+默认运行配置为 `agent/config/agent-runtime.json`；本机可用被忽略的 `agent/config/runtime.local.json` 覆盖整份配置，也可通过 `CNF_AGENT_CONFIG` 显式指定。当前模型配置与 kubeconfig 已集中到 `agent/config/`；已有记录与日志继续保留在原 `.work/`，新电脑默认使用 `agent/var/`。原配置与运行状态保留，不将本机覆盖配置直接用于新电脑。
 
 迁移时使用 `agent/` 的正式源码与配置模板，重新建立环境并配置目标连接；已有 `.venv/`、`config/runtime.local.json`、`config/model.local.json`、`config/kubeconfig.yaml` 和 `var/` 是本机环境／状态，不应作为通用交付配置。当前阶段仅维护和运行 `agent/`，不保留 `dist/` 交付副本或打包入口。
 
-模型密钥使用 `DEEPSEEK_API_KEY` 或包内 `config/model.local.json`（参数样例为 `config/model.example.json`）；集群认证使用 `config/kubeconfig.yaml` 或 `KUBECONFIG`，SSH 别名和密钥继续由 OpenSSH 提供。目标集群的功能 release／state 路径必须与实际部署对应，配置详情与验证边界见[实施方案](docs/实施方案.md#正式源码入口归位2026-12-01)。
+本阶段统一在 `agent/config/model.local.json` 填写 `api_key`，无需设置模型环境变量；模板为 `agent/config/model.example.json`。集群认证放入 `agent/config/kubeconfig.yaml`，SSH 主机模板保存在 `.ssh/config`，仅该模板允许纳入版本管理，私钥及本机环境继续忽略。新电脑安装项、凭证位置和启动步骤见[新电脑安装与配置](docs/环境与观测台.md#新电脑安装与配置)。目标集群的功能 release／state 路径须与实际部署对应，实现边界见[实施方案](docs/实施方案.md#正式源码入口归位2026-12-01)。

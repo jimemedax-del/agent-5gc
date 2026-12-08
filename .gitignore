@@ -1,4 +1,5 @@
-.ssh/
+/.ssh/*
+!/.ssh/config
 .vscode/
 .venv/
 agent/var/

@@ -43,10 +43,10 @@ infra/containers/
 
 ```powershell
 # 在 VM1 Docker 一键构建三个镜像并导出至 ~/.work/r3-containers/images/
-.\.venv\Scripts\python.exe infra\containers\build.py
+.\agent\.venv\Scripts\python.exe infra\containers\build.py
 
 # 若仅需在本地生成标准 Docker 构建上下文（供本机 Docker Desktop 构建）
-.\.venv\Scripts\python.exe infra\containers\build.py --stage-only
+.\agent\.venv\Scripts\python.exe infra\containers\build.py --stage-only
 ```
 
 ### 2. 导入镜像到 k3s 节点 containerd
