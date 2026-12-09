@@ -162,7 +162,7 @@ def run_live_agent_chain(
             text=True,
             encoding='utf-8',
             errors='replace',
-            timeout=max(120.0, measure_seconds + 110.0),
+            timeout=max(240.0, measure_seconds + 180.0),
             **kwargs,
         )
 
@@ -171,27 +171,34 @@ def run_live_agent_chain(
     live_result = json.loads(completed.stdout)
     _emit('measuring', {'live_result': live_result})
 
-    # 5. 若规划含边缘视频处理且提供视频样本，联动执行真实引导 + VM3 FFmpeg 处理 + UE 接收核验 + 自动撤场
+    # 5. 若前置保障下发成功、规划含边缘视频处理且提供视频样本，联动执行真实引导 + VM3 FFmpeg 处理 + UE 接收核验 + 自动撤场
     video_e2e: dict[str, Any] | None = None
     has_video_step = any(n.step.function_id == 'edge-video-processing' for w in waves for n in w)
     if video_sample_path is not None and has_video_step:
-        video_run_id = uuid4().hex
-        video_out_dir = (evidence_dir / f'video-e2e-{video_run_id[:8]}') if evidence_dir else runtime.local_path('evidence_dir') / f'video-e2e-{video_run_id[:8]}'
-        video_cmd = [
-            sys.executable,
-            '-m', 'services.cnf_agent.orchestrator.video_verification',
-            '--runtime-config', str(runtime.path),
-            '--video', str(video_sample_path),
-            '--out', str(video_out_dir),
-            '--run-id', video_run_id,
-            '--window-seconds', str(runtime.section('video')['window_seconds']),
-        ]
-        v_proc = subprocess.run(video_cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=max(240.0, runtime.section('video')['window_seconds'] + 60.0), **kwargs)
-        v_summary_path = video_out_dir / 'summary.json'
-        if v_proc.returncode == 0 and v_summary_path.is_file():
-            video_e2e = json.loads(v_summary_path.read_text(encoding='utf-8'))
+        if not live_result.get('ok'):
+            video_e2e = {
+                'passed': False,
+                'skipped': True,
+                'reason': '前置原生保障策略下发或核验未通过，已熔断跳过边缘视频发流验证。',
+            }
         else:
-            video_e2e = {'passed': False, 'returncode': v_proc.returncode, 'stderr': v_proc.stderr[-800:]}
+            video_run_id = uuid4().hex
+            video_out_dir = (evidence_dir / f'video-e2e-{video_run_id[:8]}') if evidence_dir else runtime.local_path('evidence_dir') / f'video-e2e-{video_run_id[:8]}'
+            video_cmd = [
+                sys.executable,
+                '-m', 'services.cnf_agent.orchestrator.video_verification',
+                '--runtime-config', str(runtime.path),
+                '--video', str(video_sample_path),
+                '--out', str(video_out_dir),
+                '--run-id', video_run_id,
+                '--window-seconds', str(runtime.section('video')['window_seconds']),
+            ]
+            v_proc = subprocess.run(video_cmd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=max(240.0, runtime.section('video')['window_seconds'] + 60.0), **kwargs)
+            v_summary_path = video_out_dir / 'summary.json'
+            if v_proc.returncode == 0 and v_summary_path.is_file():
+                video_e2e = json.loads(v_summary_path.read_text(encoding='utf-8'))
+            else:
+                video_e2e = {'passed': False, 'returncode': v_proc.returncode, 'stderr': v_proc.stderr[-800:]}
 
     # 6. 将真实过流量测量与视频交付证据送入两级状态反馈模块（feedback.py）验证闭环判定
     feedback_decisions: list[dict[str, Any]] = []

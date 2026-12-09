@@ -229,6 +229,73 @@ class TestLivePayloadsAndSshRollback(unittest.TestCase):
         self.assertEqual(fail_sample.process_status, 'failed')
         self.assertIn('抓包超时', fail_sample.error_message)
 
+    def test_live_runner_circuit_breaks_video_when_assurance_fails(self):
+        from contextlib import nullcontext
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from services.cnf_agent.orchestrator import live_runner
+
+        cur = datetime.now(timezone.utc)
+        ts = cur.isoformat()
+        dashboard = {
+            'source': 'ssh', 'error': None,
+            'data': {
+                'observedAt': ts,
+                'nodes': [
+                    {'name': 'lhm-virtual-machine', 'uid': 'uid-vm1', 'ready': True, 'pressure': False},
+                    {'name': 'worker-upf', 'uid': 'uid-vm2', 'ready': True, 'pressure': False},
+                    {'name': 'ran-test', 'uid': 'uid-vm3', 'ready': True, 'pressure': False},
+                ],
+                'pods': [{'name': 'p1', 'ready': True}],
+            },
+        }
+        remote = {
+            ('free5gc-vm-1', 'http://127.0.0.1:8775/healthz'): {'instance_id': 'r3-identify-03', 'function_id': 'traffic-identification', 'state': 'ready', 'observed_at': ts, 'evidence_refs': ['e1']},
+            ('free5gc-vm-1', 'http://127.0.0.1:8777/healthz'): {'instance': {'instance_id': 'r3-steer-01', 'function_id': 'business-steering', 'state': 'ready', 'observed_at': ts, 'evidence_refs': ['e2']}},
+            ('free5gc-vm-3', 'http://127.0.0.1:8781/healthz'): {'instance': {'instance_id': 'r3-video-03', 'function_id': 'edge-video-processing', 'state': 'ready', 'observed_at': ts, 'evidence_refs': ['e3']}},
+            ('free5gc-vm-1', 'http://127.0.0.1:8783/healthz'): {'instance': {'instance_id': 'r3-assure-03', 'function_id': 'native-assurance', 'state': 'ready', 'observed_at': ts, 'evidence_refs': ['e4']}, 'backend_ref': 'backend-assure-01', 'generation_ref': 'gen-as-01'},
+        }
+        real_snap, real_cat = ClusterPerceptor(
+            dashboard_fetcher=lambda u, t: dashboard,
+            remote_fetcher=lambda a, u, t: remote[(a, u)],
+            now_fn=lambda: cur,
+        ).observe()
+
+        calls: list[list[str]] = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(list(cmd))
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({
+                    'ok': False,
+                    'exec_elapsed_ms': 25010.0,
+                    'baseline_restored': True,
+                    'steps': [],
+                    'measurements': [],
+                    'cleanup': [],
+                    'errors': ['timed out'],
+                }),
+                stderr='',
+            )
+
+        with (
+            patch.object(live_runner.ClusterPerceptor, 'observe', return_value=(real_snap, real_cat)),
+            patch.object(live_runner, 'ExperimentWindow', return_value=nullcontext(SimpleNamespace(evidence={'held': True}))),
+            patch.object(live_runner.subprocess, 'run', side_effect=fake_run),
+        ):
+            summary = live_runner.run_live_agent_chain(
+                ['为 UE1 开通边缘视频处理业务，下行保障 5 Mbps'],
+                provider_name='rule',
+                video_sample_path=Path('dummy.mp4'),
+            )
+
+        self.assertFalse(summary['passed'])
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(summary['video_e2e']['skipped'])
+        self.assertFalse(summary['video_e2e']['passed'])
+
 
 if __name__ == '__main__':
     unittest.main()

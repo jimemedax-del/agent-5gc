@@ -777,8 +777,14 @@ class OrchestratorWebBackend:
             elif event == 'executing':
                 self._update_stage(job_id, 'execute', status='running', summary='已占用集群窗口，正在下发 UPF 策略与业务路径…', phase='execute')
             elif event == 'measuring':
-                self._update_stage(job_id, 'execute', status='done', summary='UPF 原生保障与业务路径下发完成')
-                self._update_stage(job_id, 'measure', status='running', summary='正在核验实测速率与边缘视频交付…', phase='measure')
+                lr = payload.get('live_result') or {}
+                if lr.get('ok', True):
+                    self._update_stage(job_id, 'execute', status='done', summary='UPF 原生保障与业务路径下发完成')
+                    self._update_stage(job_id, 'measure', status='running', summary='正在核验实测速率与边缘视频交付…', phase='measure')
+                else:
+                    errs = [str(e) for e in (lr.get('errors') or []) if e]
+                    err_hint = errs[0][:100] if errs else '下发或撤场未通过'
+                    self._update_stage(job_id, 'execute', status='fail', summary=f'原生保障执行异常：{err_hint}')
 
         try:
             evidence_dir = WORK_DIR / 'agent-live-evidence' / job_id
@@ -810,16 +816,22 @@ class OrchestratorWebBackend:
         # 汇总执行 / 测量 / 撤场详情
         timings = summary.get('timings_ms') or {}
         live_exec = summary.get('live_execution') or {}
+        live_ok = bool(live_exec.get('ok'))
+        live_errors = [str(e) for e in (live_exec.get('errors') or []) if e]
         waves = summary.get('dag_waves') or []
         wave_items = [
             f"第 {idx + 1} 波次：" + '、'.join(NF_LABELS.get(n['function_id'], n['function_id']) for n in w)
             for idx, w in enumerate(waves)
         ]
+        exec_details = [{'group': '真机下发波次', 'items': wave_items or ['已提交原生保障策略下发']}]
+        if live_errors:
+            exec_details.append({'group': '执行异常详情', 'items': live_errors})
         self._update_stage(
-            job_id, 'execute', status='done',
-            summary=f'完成 {len(waves)} 个波次下发，策略与路径生效',
+            job_id, 'execute', status='done' if live_ok else 'fail',
+            summary=(f'完成 {len(waves)} 个波次下发，策略与路径生效' if live_ok
+                     else f"配置下发异常：{(live_errors[0][:120] if live_errors else '原生保障下发或核验未通过')}"),
             elapsed_ms=timings.get('live_apply_and_verify_ms'),
-            details=[{'group': '真机下发波次', 'items': wave_items or ['已完成原生保障策略下发']}],
+            details=exec_details,
         )
 
         meas_items: list[str] = []
@@ -827,7 +839,7 @@ class OrchestratorWebBackend:
         topo_metrics: dict[str, float] = {}
         for m in live_exec.get('measurements') or []:
             slot = str(m.get('slot', '')).upper()
-            mbps = m.get('received_mbps')
+            mbps = m.get('received_mbps') or (m.get('metrics') or {}).get('received_mbps')
             conc = '达标' if m.get('conclusion') == 'met' else str(m.get('conclusion', '待确认'))
             if mbps is not None:
                 val = round(float(mbps), 2)
@@ -841,13 +853,19 @@ class OrchestratorWebBackend:
             self.jobs[job_id]['topoMetrics'] = topo_metrics
         video_e2e = summary.get('video_e2e')
         if video_e2e is not None:
-            v_ok = bool(video_e2e.get('passed'))
-            meas_items.append(f"边缘视频处理与 UE1 接收：{'通过' if v_ok else '未通过'}")
+            if video_e2e.get('skipped'):
+                meas_items.append(f"边缘视频处理与 UE1 接收：已跳过（{video_e2e.get('reason', '前置步骤未通过')}）")
+            else:
+                v_ok = bool(video_e2e.get('passed'))
+                meas_items.append(f"边缘视频处理与 UE1 接收：{'通过' if v_ok else '未通过'}")
         if not meas_items:
-            meas_items.append('本次未启用发流测速，已完成策略安装与状态核对。')
+            if live_ok:
+                meas_items.append('本次未启用发流测速，已完成策略安装与状态核对。')
+            else:
+                meas_items.append('因配置下发阶段异常，未进入有效业务实测。')
         self._update_stage(
-            job_id, 'measure', status='done' if summary.get('passed') else 'fail',
-            summary='实测结果：' + (' / '.join(meas_parts) if meas_parts else ('全部通过' if summary.get('passed') else '存在未达标项')),
+            job_id, 'measure', status='done' if summary.get('passed') else ('skip' if (not live_ok and not meas_parts) else 'fail'),
+            summary='实测结果：' + (' / '.join(meas_parts) if meas_parts else ('全部通过' if summary.get('passed') else '存在未达标或未执行项')),
             details=[{'group': '实测与核验', 'items': meas_items}],
         )
 
@@ -864,6 +882,13 @@ class OrchestratorWebBackend:
         )
 
         total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        summary_lines = [f'总耗时：{_fmt_ms(total_ms)}']
+        if not live_ok:
+            err_msg = live_errors[0][:140] if live_errors else '原生保障下发或核验未通过'
+            summary_lines.append(f'原生保障阶段异常：{err_msg}')
+        summary_lines.extend(meas_items)
+        if not restored:
+            summary_lines.append('撤场告警：UPF 队列基线未完全恢复，请查看导出报告。')
         with self.lock:
             job = self.jobs[job_id]
             job['status'] = 'completed' if summary.get('passed') else 'failed'
@@ -872,7 +897,7 @@ class OrchestratorWebBackend:
             job['elapsedMs'] = total_ms
             job['elapsedText'] = _fmt_ms(total_ms)
             job['finishedAt'] = _utc_now()
-            job['summaryLines'] = [f'总耗时：{_fmt_ms(total_ms)}'] + meas_items
+            job['summaryLines'] = summary_lines
             job['rawReport'] = summary
 
     # ---- K8s 动态容器只读查询与受控启停/迁移 ----

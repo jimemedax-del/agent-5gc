@@ -194,6 +194,41 @@ class OrchestratorWebBackendTests(unittest.TestCase):
         self.backend.k8s_action({'action': 'migrate_video'})
         driver.ensure_function_on_node.assert_called_with('video_process', 'lhm-virtual-machine')
 
+    @patch('services.cnf_agent.orchestrator.web_backend.run_live_agent_chain')
+    def test_live_failure_surfaces_assurance_errors_and_marks_execute_failed(self, mock_live):
+        mock_live.return_value = {
+            'passed': False,
+            'dag_waves': [[{'function_id': 'traffic-identification', 'node': 'lhm-virtual-machine', 'service_id': 'svc-1'}]],
+            'timings_ms': {'live_apply_and_verify_ms': 38821.0, 'orchestrate_and_apply_ms': 61447.0},
+            'live_execution': {
+                'ok': False,
+                'baseline_restored': False,
+                'measurements': [],
+                'errors': ['timed out'],
+            },
+            'video_e2e': {
+                'passed': False,
+                'skipped': True,
+                'reason': '前置原生保障策略下发或核验未通过，已熔断跳过边缘视频发流验证。',
+            },
+        }
+        job = self.backend.start_run({
+            'messages': ['为 UE1 开通边缘视频处理业务，下行保障 5 Mbps'],
+            'mode': 'live',
+            'provider': 'rule',
+        })
+        done = self._wait_done(job['id'])
+        self.assertEqual(done['status'], 'failed')
+        self.assertFalse(done['passed'])
+        stage_exec = next(s for s in done['stages'] if s['id'] == 'execute')
+        stage_rec = next(s for s in done['stages'] if s['id'] == 'recover')
+        self.assertEqual(stage_exec['status'], 'fail')
+        self.assertEqual(stage_rec['status'], 'fail')
+        joined = '\n'.join(done['summaryLines'])
+        self.assertIn('timed out', joined)
+        self.assertIn('已跳过', joined)
+        self.assertIn('撤场告警', joined)
+
 
 class AgentHttpTests(unittest.TestCase):
     def setUp(self):

@@ -62,7 +62,7 @@ def run_remote(cfg: dict) -> dict:
             headers={'Content-Type': 'application/json'},
         )
         try:
-            with opener.open(req, timeout=25) as resp:
+            with opener.open(req, timeout=90) as resp:
                 return json.loads(resp.read().decode('utf-8'))
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode('utf-8', errors='replace')
@@ -267,9 +267,13 @@ def run_remote(cfg: dict) -> dict:
     exec_elapsed_ms = round((time.perf_counter() - t_exec_start) * 1000.0, 2)
     cleanup_records: list[dict] = []
     if cfg.get('auto_recover', True):
-        # 按安装逆序撤回原生 QoS 策略并释放业务绑定
-        for item, binding, _session, _call, _applied in reversed(installed):
+        # 按注册逆序对账每个业务绑定：先经 /state 等待服务端锁完成在途写操作，若已生成策略头则先撤回策略再释放绑定
+        for item, binding, _ in reversed(bindings):
             try:
+                try:
+                    post_json('/state', {'binding_ref': binding['ref'], 'service_id': item['service_id']})
+                except Exception:
+                    pass
                 head = engine.head(binding['ref'])
                 if head:
                     private = store.get(head[1])['content']
@@ -286,11 +290,10 @@ def run_remote(cfg: dict) -> dict:
                         'rule_refs': rules,
                     })
                     res = post_json('/withdraw', wd)
-                    cleanup_records.append({'action': 'withdraw', 'service_id': item['service_id'], 'status': res.get('status'), 'ref': res.get('ref')})
+                    cleanup_records.append({'action': 'withdraw', 'service_id': item['service_id'], 'status': res.get('status') or res.get('state'), 'ref': res.get('ref')})
             except Exception as exc:
                 errors.append('withdraw_error(' + item['service_id'] + '): ' + str(exc))
 
-        for item, binding, _ in reversed(bindings):
             try:
                 rel = post_json('/release-binding', {'binding_ref': binding['ref'], 'service_id': item['service_id'], 'window': window})
                 cleanup_records.append({'action': 'release_binding', 'service_id': item['service_id'], 'result': rel})

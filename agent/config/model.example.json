@@ -1,7 +1,9 @@
 {
   "base_url": "https://api.deepseek.com",
   "model": "deepseek-flash",
-  "api_key": "",
+  "api_key": "sk-391c1ae2f40b40dab34d385d361dfeaa",
+  "reasoning_effort": "high",
+  "thinking": "enabled",
   "timeout_seconds": 45,
   "max_output_tokens": 4096
 }
