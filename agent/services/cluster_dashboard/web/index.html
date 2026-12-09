@@ -320,7 +320,7 @@
                 <span class="agent-emblem" data-icon="chip"></span>
                 <div>
                   <strong>5GC 编排智能体</strong>
-                  <small class="agent-subline">需求 → 编排决策 → 确定性校验 → 容器与策略生效（T_end 停表）</small>
+                  <small class="agent-subline">需求 → 编排决策 → 确定性校验 → 配置下发 → 配置生效（停止计时）</small>
                 </div>
               </div>
               <div class="agent-mode-group" role="radiogroup" aria-label="执行方式">
@@ -372,7 +372,7 @@
                   <textarea id="agent-input" class="agent-textarea" rows="3" maxlength="4000" placeholder="输入量化后的业务需求文本（交给系统起表，配置在集群核验生效停表）…">为 UE1 开通边缘视频处理业务，引导至边缘节点处理并交付，下行保障 5 Mbps。</textarea>
 
                   <div id="agent-live-opts" class="agent-live-opts">
-                    <div class="agent-opts-caption">编排停表（T_end）后附加业务验证（耗时不计入编排）</div>
+                    <div class="agent-opts-caption">完成整体编排和配置之后附加业务验证（耗时不计入编排）</div>
                     <label class="agent-check">
                       <span>启用下行发流测速（8 秒 iperf3）</span>
                       <input type="checkbox" id="agent-opt-iperf" />
@@ -414,11 +414,11 @@
             </div>
 
             <div class="agent-col-right">
-              <section class="panel agent-card" aria-label="3GPP信令时序与六段计时">
-                <header class="agent-card-head">
+              <section class="panel agent-card agent-trace-card" aria-label="网元交互与编排计时">
+                <header class="agent-card-head agent-trace-head">
                   <div>
-                    <h2>3GPP 网元交互时序 × 六段编排计时</h2>
-                    <p class="agent-muted">起点：量化需求提交（T_start） · 终点：配置在集群核验生效（T_end） · 点击任意行透视底层证据</p>
+                    <h2>编排时序</h2>
+                    <p>从需求提交到配置生效</p>
                   </div>
                   <div class="agent-stage-tools">
                     <span id="agent-startup-badge" class="agent-badge neutral" hidden>待运行</span>
@@ -436,15 +436,11 @@
                 <div id="agent-inspector" class="agent-inspector"></div>
               </section>
 
-              <section class="panel agent-card" aria-label="六段分项明细">
-                <header class="agent-card-head">
-                  <h2>六段分项核验明细</h2>
-                  <div class="agent-stage-tools">
-                    <button type="button" class="agent-small-button" id="agent-toggle-all">全部展开 / 折叠</button>
-                  </div>
-                </header>
+              <details class="panel agent-card agent-all-stages">
+                <summary>全部阶段明细</summary>
+                <button type="button" class="agent-small-button" id="agent-toggle-all">全部展开 / 折叠</button>
                 <div id="agent-stages" class="agent-stages"></div>
-              </section>
+              </details>
             </div>
           </div>
 

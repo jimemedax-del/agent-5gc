@@ -239,7 +239,7 @@ def sanitize(items):
         elif kind == 'EndpointSlice':
             base.update({'addressType': item.get('addressType'), 'ports': item.get('ports', []),
                          'endpoints': [{k: e[k] for k in ('addresses', 'conditions', 'targetRef', 'nodeName') if k in e}
-                                       for e in item.get('endpoints', [])]})
+                                       for e in (item.get('endpoints') or [])]})
         elif kind == 'NetworkPolicy':
             base['spec'] = s
         elif kind in ('Deployment', 'StatefulSet'):

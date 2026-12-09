@@ -458,9 +458,9 @@ function businessMap(prefix, space = "cnf-agent-compose", compact = false) {
   const r3Pods = data.pods.filter((p) => p.namespace === "r3-functions");
   if (r3Pods.length) {
     const r3Specs = [
-      { key: "r3-identify", label: "流量识别" },
-      { key: "r3-steer", label: "业务引导" },
-      { key: "r3-video", label: "边缘视频" },
+      { key: "identify", label: "流量识别" },
+      { key: "steer", label: "业务引导" },
+      { key: "video", label: "边缘视频" },
     ];
     out += `<rect x="724" y="${stripY}" width="346" height="44" rx="8" fill="#eaf8f6" stroke="#cdeae6"/><text x="738" y="${stripY + 17}" class="graph-muted" font-size="8">R3 NETWORK FUNCTIONS / 点击查看容器详情</text>`;
     r3Specs.forEach((sp, i) => {

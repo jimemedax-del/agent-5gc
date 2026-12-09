@@ -137,6 +137,10 @@ class ModelTests(unittest.TestCase):
         self.assertNotIn('secretName', result)
         self.assertNotIn('annotations', result)
 
+    def test_sanitize_accepts_null_endpoint_slice_endpoints(self):
+        endpoint_slice = resource('EndpointSlice', 'scaled-to-zero', endpoints=None)
+        self.assertEqual(sanitize([endpoint_slice])[0]['endpoints'], [])
+
 
 def activity_fixture():
     raw = fixture()

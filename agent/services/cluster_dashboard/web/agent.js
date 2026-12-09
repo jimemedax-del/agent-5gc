@@ -11,13 +11,26 @@
 
   const LANE_IDS = ["agent", "k8s", "steer", "pcf_smf", "upf"];
   const LANE_LABELS = {
-    agent: "Agent 编排器",
+    agent: "Agent",
     k8s: "K8s API",
     steer: "引导网关",
     pcf_smf: "PCF / SMF",
     upf: "OAI UPF",
   };
-  const LANE_X = { agent: 50, k8s: 150, steer: 250, pcf_smf: 350, upf: 450 };
+  const LANE_X = { agent: 10, k8s: 30, steer: 50, pcf_smf: 70, upf: 90 };
+  const TRACE_STAGE_NAMES = {
+    decision: "编排决策", validate: "下发前校验", dispatch: "提交容器调度",
+    container: "等待容器就绪", policy: "配置业务参数", effective: "核验配置生效",
+  };
+  const DETAIL_STAGE_TITLES = {
+    dispatch: `③ ${TRACE_STAGE_NAMES.dispatch}`,
+    container: `④ ${TRACE_STAGE_NAMES.container}（拉取或者复用镜像）`,
+  };
+  const TRACE_LABELS = {
+    decision: "模型 / 规则", validate: "6 项规则", dispatch: "Deployment PATCH",
+    container: "Pod Ready", policy: "N5 / N4", effective: "状态回读", replan: "局部重规划",
+  };
+  const TRACE_STATUS = { done: "已完成", running: "进行中", fail: "失败", skip: "未执行", idle: "待运行" };
 
   let backend = null;
   let k8sState = null;
@@ -65,9 +78,9 @@
     return [
       { id: "decision", index: 1, title: "① 编排决策", status: "idle", summary: "待输入量化需求（含环境感知与首轮方案生成）", elapsedMs: null, details: [] },
       { id: "validate", index: 2, title: "② 下发前校验", status: "idle", summary: "待执行 6 项确定性约束校验", elapsedMs: null, details: [] },
-      { id: "dispatch", index: 3, title: "③ 下发", status: "idle", summary: "待展开 DAG 波次并向 K8s 提交目标状态", elapsedMs: null, details: [] },
-      { id: "container", index: 4, title: "④ 拉镜像或复用", status: "idle", summary: "待判定 0→1 冷启动拉起或热实例复用", elapsedMs: null, details: [] },
-      { id: "policy", index: 5, title: "⑤ 策略调整", status: "idle", summary: "待写入引导转发路由与 UPF 原生带宽队列", elapsedMs: null, details: [] },
+      { id: "dispatch", index: 3, title: DETAIL_STAGE_TITLES.dispatch, status: "idle", summary: "待展开 DAG 波次并向 K8s 提交目标状态", elapsedMs: null, details: [] },
+      { id: "container", index: 4, title: DETAIL_STAGE_TITLES.container, status: "idle", summary: "待判定 0→1 冷启动拉起或热实例复用", elapsedMs: null, details: [] },
+      { id: "policy", index: 5, title: "⑤ 配置业务参数", status: "idle", summary: "待配置 UE 下行带宽", elapsedMs: null, details: [] },
       { id: "effective", index: 6, title: "⑥ 配置生效", status: "idle", summary: "待集群只读核验生效（到达 T_end 停表）", elapsedMs: null, details: [] },
     ];
   }
@@ -79,7 +92,7 @@
       { id: "cf-validate", stageIndex: "②", stageId: "validate", from: "agent", to: "agent", kind: "self", protocol: "Deterministic Gate (6 Rules)", title: "下发前确定性安全校验", subtitle: map.validate?.summary, elapsedMs: map.validate?.elapsedMs, status: map.validate?.status || "idle", evidence: { title: "② 下发前校验回执", badge: fmtMs(map.validate?.elapsedMs), rows: ["核验引用绑定、新鲜度、来源、完整性、目录依赖与 10M 共享预算"], details: map.validate?.details || [] } },
       { id: "cf-dispatch", stageIndex: "③", stageId: "dispatch", from: "agent", to: "k8s", kind: "call", protocol: "DAG + AppsV1 PATCH", title: "编排指令转译与下发", subtitle: map.dispatch?.summary, elapsedMs: map.dispatch?.elapsedMs, status: map.dispatch?.status || "idle", evidence: { title: "③ 下发指令证据", badge: fmtMs(map.dispatch?.elapsedMs), rows: ["展开拓扑波次并向 K8s 控制面提交 Deployment 目标状态"], details: map.dispatch?.details || [] } },
       { id: "cf-container", stageIndex: "④", stageId: "container", from: "k8s", to: "agent", kind: "return", protocol: "Pod Readiness (0→1 / 1/1)", title: "拉镜像或复用", subtitle: map.container?.summary, elapsedMs: map.container?.elapsedMs, status: map.container?.status || "idle", evidence: { title: "④ 容器拉起或复用证据", badge: fmtMs(map.container?.elapsedMs), rows: ["区分第一次 0 副本冷启动拉起与第二次热实例直接复用"], details: map.container?.details || [] } },
-      { id: "cf-policy", stageIndex: "⑤", stageId: "policy", from: "agent", to: "upf", via: ["steer", "pcf_smf"], kind: "call", protocol: "Route + N5/N4 PFCP", title: "业务路由与原生 QoS 策略调整", subtitle: map.policy?.summary, elapsedMs: map.policy?.elapsedMs, status: map.policy?.status || "idle", evidence: { title: "⑤ 策略调整证据", badge: fmtMs(map.policy?.elapsedMs), rows: ["写入引导网关路由及 PCF → SMF → PFCP → OAI UPF 带宽队列"], details: map.policy?.details || [] } },
+      { id: "cf-policy", stageIndex: "⑤", stageId: "policy", from: "agent", to: "upf", via: ["steer", "pcf_smf"], kind: "call", protocol: "HTTP 健康检查 + N5/N4 PFCP", title: "配置业务参数", subtitle: map.policy?.summary, elapsedMs: map.policy?.elapsedMs, status: map.policy?.status || "idle", evidence: { title: "⑤ 参数配置证据", badge: fmtMs(map.policy?.elapsedMs), rows: ["配置 UE 下行带宽"], details: map.policy?.details || [] } },
       { id: "cf-effective", stageIndex: "⑥", stageId: "effective", from: "upf", to: "agent", via: ["k8s", "steer"], kind: "return", protocol: "Read-only HTB Verify", title: "配置集群生效核验（T_end 停表）", subtitle: map.effective?.summary, elapsedMs: map.effective?.elapsedMs, status: map.effective?.status || "idle", evidence: { title: "⑥ 配置生效核验证据", badge: fmtMs(map.effective?.elapsedMs), rows: ["只读确认容器 Ready、路由激活且 UPF 策略 installed 即停表"], details: map.effective?.details || [] } },
     ];
   }
@@ -254,62 +267,42 @@
     bar.hidden = false;
   }
 
-  // ---- 右栏核心：3GPP 5 列网元信令交互时序图 SVG 渲染 ----
-  function drawRowSvg(step) {
-    const lifelines = LANE_IDS.map(
-      (id) => `<line x1="${LANE_X[id]}" y1="0" x2="${LANE_X[id]}" y2="46" stroke="#d9e2ec" stroke-width="1.2" stroke-dasharray="3,3" />`,
-    ).join("");
-
-    const color =
-      step.status === "fail"
-        ? "#db5d64"
-        : step.kind === "replan"
-          ? "#d97706"
-          : step.status === "running"
-            ? "#d97706"
-            : step.status === "done"
-              ? "#0f766e"
-              : "#94a3b8";
-
-    const x1 = LANE_X[step.from] || 50;
-    const x2 = LANE_X[step.to] || 50;
-
-    if (x1 === x2) {
-      const fill = step.kind === "replan" ? "#fffbeb" : step.status === "done" ? "#f0fdfa" : "#f8fafc";
-      return `<svg viewBox="0 0 500 46" preserveAspectRatio="none" aria-hidden="true">
-        ${lifelines}
-        <rect x="${x1 - 42}" y="10" width="175" height="26" rx="6" fill="${fill}" stroke="${color}" stroke-width="1.5" />
-        <text x="${x1 + 45}" y="26" text-anchor="middle" fill="${color}" font-size="11" font-weight="600" font-family="ui-monospace, Consolas, monospace">${esc(step.protocol || "")}</text>
-      </svg>`;
+  function renderConnection(step) {
+    const from = LANE_X[step.from] ?? LANE_X.agent;
+    const to = LANE_X[step.to] ?? LANE_X.agent;
+    const label = esc(TRACE_LABELS[step.stageId] || step.protocol || "");
+    const source = `<span class="cf-point cf-source" style="left:${from}%"></span>`;
+    if (from === to) {
+      return `${source}<span class="cf-caption cf-local" style="left:${from}%">${label}</span>`;
     }
-
-    const goRight = x2 > x1;
-    const endX = goRight ? x2 - 6 : x2 + 6;
-    const arrowPts = goRight
-      ? `${x2},26 ${x2 - 8},21.5 ${x2 - 8},30.5`
-      : `${x2},26 ${x2 + 8},21.5 ${x2 + 8},30.5`;
-    const dash = step.kind === "return" ? 'stroke-dasharray="5,3"' : "";
-    const midX = (x1 + x2) / 2;
-
-    const viaDots = (step.via || [])
-      .map((vid) => {
-        const vx = LANE_X[vid];
-        return vx ? `<circle cx="${vx}" cy="26" r="3.5" fill="#ffffff" stroke="${color}" stroke-width="1.6" />` : "";
-      })
-      .join("");
-
-    return `<svg viewBox="0 0 500 46" preserveAspectRatio="none" aria-hidden="true">
-      ${lifelines}
-      <circle cx="${x1}" cy="26" r="3.5" fill="${color}" />
-      <line x1="${x1}" y1="26" x2="${endX}" y2="26" stroke="${color}" stroke-width="1.9" ${dash} />
-      <polygon points="${arrowPts}" fill="${color}" />
-      ${viaDots}
-      <text x="${midX}" y="16" text-anchor="middle" fill="${color}" font-size="10.8" font-weight="600" font-family="ui-monospace, Consolas, monospace">${esc(step.protocol || "")}</text>
-    </svg>`;
+    const via = (step.via || []).filter((id) => Number.isFinite(LANE_X[id]))
+      .map((id) => `<span class="cf-point" style="left:${LANE_X[id]}%"></span>`).join("");
+    return `<span class="cf-wire${step.kind === "return" ? " cf-return" : ""}" style="left:${Math.min(from, to)}%; width:${Math.abs(to - from)}%"></span>
+      ${source}${via}<span class="cf-arrow${from > to ? " cf-arrow-left" : ""}" style="left:${to}%"></span>
+      <span class="cf-caption" style="left:${(from + to) / 2}%">${label}</span>`;
   }
 
   function getCallFlowSteps(job) {
-    if (job?.callFlow?.steps?.length) return job.callFlow.steps;
+    if (job?.callFlow?.steps?.length) {
+      const policy = job.stages?.find((stage) => stage.id === "policy");
+      const effective = job.stages?.find((stage) => stage.id === "effective");
+      return job.callFlow.steps.map((step) => {
+        if (step.stageId === "policy") return {
+          ...step,
+          title: "配置业务参数",
+          subtitle: policy?.summary ?? step.subtitle,
+          protocol: "HTTP 健康检查 + N5/N4 PFCP",
+          evidence: { ...step.evidence, title: "⑤ 参数配置证据", details: policy?.details ?? step.evidence?.details },
+        };
+        if (step.stageId === "effective" && job.mode === "live") return {
+          ...step,
+          subtitle: effective?.summary ?? step.subtitle,
+          protocol: "只读核对",
+          evidence: { ...step.evidence, details: effective?.details ?? step.evidence?.details },
+        };
+        return step;
+      });
+    }
     return defaultCallFlowSteps(job?.stages);
   }
 
@@ -317,63 +310,45 @@
     const host = $("#agent-callflow");
     if (!host) return;
     const steps = getCallFlowSteps(job);
-    const maxMs = Math.max(1, ...steps.map((s) => Number(s.elapsedMs || 0)));
+    const focusedStep = host.contains(document.activeElement) ? document.activeElement.dataset.cfStep : null;
     if (!steps.some((s) => s.id === selectedStepId)) {
       selectedStepId = steps[0]?.id || "cf-decision";
     }
 
-    const lanesHtml = LANE_IDS.map((id) => `<div><span class="cf-lane-box">${esc(LANE_LABELS[id])}</span></div>`).join("");
+    const lanesHtml = LANE_IDS.map((id) => `<span>${esc(LANE_LABELS[id])}</span>`).join("");
 
     const rowsHtml = steps
       .map((st) => {
-        const pctWidth = st.elapsedMs != null && st.elapsedMs > 0 ? Math.max(4, Math.min(100, (st.elapsedMs / maxMs) * 100)) : 0;
         const active = st.id === selectedStepId;
-        const cls = [
-          "cf-row",
-          active ? "active" : "",
-          st.kind === "replan" ? "is-replan" : "",
-          st.status === "skip" ? "is-skip" : "",
-        ]
-          .filter(Boolean)
-          .join(" ");
-
-        return `<div class="${cls}" data-cf-step="${esc(st.id)}">
-          <div class="cf-meta">
-            <div class="cf-meta-top">
-              <span class="cf-stage-name"><span class="${stageDotClass(st.status)}"></span>${esc(st.stageIndex)} ${esc(st.title.split("（")[0])}</span>
-              <span class="cf-stage-dur">${esc(fmtMs(st.elapsedMs))}</span>
-            </div>
-            <div class="cf-bar-track"><div class="cf-bar-fill" style="width:${pctWidth.toFixed(1)}%"></div></div>
-            <div class="cf-sub" title="${esc(st.subtitle || "")}">${esc(st.subtitle || "待运行")}</div>
-          </div>
-          <div class="cf-diagram">${drawRowSvg(st)}</div>
-        </div>`;
+        const status = TRACE_STATUS[st.status] || TRACE_STATUS.idle;
+        const title = TRACE_STAGE_NAMES[st.stageId] || st.title.split("（")[0];
+        const duration = fmtMs(st.elapsedMs);
+        const path = [st.from, ...(st.via || []), st.to].map((id) => LANE_LABELS[id]).filter(Boolean);
+        const label = [st.stageIndex, title, status, duration, [...new Set(path)].join(" → ")].join("，");
+        return `<button type="button" class="cf-row" data-cf-step="${esc(st.id)}" data-status="${esc(st.status)}" aria-pressed="${active}" aria-controls="agent-inspector" aria-label="${esc(label)}">
+          <span class="cf-meta">
+            <span class="cf-stage-name"><span class="${stageDotClass(st.status)}" title="${esc(status)}"></span>${esc(st.stageIndex)} ${esc(title)}</span>
+            <span class="cf-stage-dur">${esc(duration)}</span>
+          </span>
+          <span class="cf-diagram" aria-hidden="true">${renderConnection(st)}</span>
+        </button>`;
       })
       .join("");
 
-    let stopBanner = `<div class="cf-stop-banner pending"><span>⏱ 编排计时终点（T_end）：等待配置在集群核验生效后停表</span><span>—</span></div>`;
-    if (job) {
-      if (job.orchestrationLocked && job.passed !== false) {
-        stopBanner = `<div class="cf-stop-banner">
-          <span>🏁 T_end 编排计时已停表（全部配置已在集群核验生效 · ${esc(job.startupLabel || job.modeLabel)}）</span>
-          <span>编排合计：${esc(job.orchestrationText || fmtMs(job.orchestrationMs))}</span>
-        </div>`;
-      } else if (job.status === "blocked" || job.status === "failed") {
-        stopBanner = `<div class="cf-stop-banner failed">
-          <span>✕ 编排未达生效终点（${esc(job.status === "blocked" ? "安全校验拦截，集群零变更" : "执行异常中断")}）</span>
-          <span>耗时：${esc(job.orchestrationText || job.elapsedText || "—")}</span>
-        </div>`;
-      }
-    }
+    const failure = job?.status === "blocked" || job?.status === "failed"
+      ? `<div class="cf-failure" role="status">${esc(job.error || job.summaryLines?.[0] || "编排未完成")}</div>` : "";
 
     host.innerHTML = `<div class="cf-grid">
       <div class="cf-header">
-        <div>六段计时分解（T_start → T_end）</div>
+        <div class="cf-column-head"><span>阶段</span><span>耗时</span></div>
         <div class="cf-lanes-head">${lanesHtml}</div>
       </div>
       ${rowsHtml}
-      ${stopBanner}
+      ${failure}
     </div>`;
+    if (focusedStep) {
+      [...host.querySelectorAll("[data-cf-step]")].find((row) => row.dataset.cfStep === focusedStep)?.focus({ preventScroll: true });
+    }
 
     renderInspector(steps.find((s) => s.id === selectedStepId) || steps[0]);
     renderPostBox(job);
@@ -387,7 +362,7 @@
       box.hidden = true;
       return;
     }
-    const statusText = pv.status === "running" ? "正在执行业务发流验证（编排秒表已锁定）…" : "已完成（以下耗时严格排除在编排计时之外）";
+    const statusText = pv.status === "running" ? "验证中" : pv.status === "done" ? "已通过" : pv.status === "fail" ? "未通过" : "待验证";
     const extraDur = [];
     if (pv.iperfMs > 0) extraDur.push(`测速 ${fmtMs(pv.iperfMs)}`);
     if (pv.videoMs > 0) extraDur.push(`视频闭环 ${fmtMs(pv.videoMs)}`);
@@ -396,36 +371,36 @@
       : `<div class="agent-muted">等待业务流核验返回…</div>`;
 
     box.innerHTML = `<div class="agent-post-head">
-        <span>编排停表（T_end）后附加业务验证 · ${esc(statusText)}</span>
-        <span class="agent-mono">${esc(extraDur.join(" · "))}</span>
+        <span>业务验证 <span class="agent-muted">${esc(statusText)}</span></span>
+        ${extraDur.length ? `<span class="agent-muted">${esc(extraDur.join(" · "))}</span>` : ""}
       </div>
       ${itemsHtml}`;
     box.hidden = false;
+  }
+
+  function renderDetailGroup(group) {
+    const items = (group.items || []).map((line) => {
+      const label = group.group === "容器拉起与复用明细" ? line.replace(/^r3-/, "") : line;
+      return `<li>${esc(label)}</li>`;
+    }).join("");
+    return `<div class="agent-detail-box"><h3>${esc(group.group)}</h3><ul>${items}</ul></div>`;
   }
 
   function renderInspector(step) {
     const host = $("#agent-inspector");
     if (!host || !step) return;
     const ev = step.evidence || { title: step.title, badge: fmtMs(step.elapsedMs), rows: [], details: [] };
-    const rowsHtml = (ev.rows || []).length
-      ? `<div class="agent-inspector-rows">${ev.rows.map((r) => `<div>${esc(r)}</div>`).join("")}</div>`
-      : "";
-    const detailBoxes = (ev.details || [])
-      .slice(0, 2)
-      .map(
-        (g) =>
-          `<div class="agent-detail-box"><h3>${esc(g.group)}</h3><ul>${(g.items || [])
-            .map((line) => `<li>${esc(line)}</li>`)
-            .join("")}</ul></div>`,
-      )
-      .join("");
+    const details = ev.details || [];
+    const rows = details.length && ["container", "policy"].includes(step.stageId) ? [] : (ev.rows || []);
+    const rowsHtml = rows.length ? `<div class="agent-inspector-rows">${rows.map((r) => `<div>${esc(r)}</div>`).join("")}</div>` : "";
+    const detailBoxes = details.slice(0, 2).map(renderDetailGroup).join("");
 
     host.innerHTML = `<div class="agent-inspector-head">
-        <strong>证据透视 · ${esc(ev.title || step.title)}</strong>
-        <span class="agent-badge neutral">${esc(ev.badge || fmtMs(step.elapsedMs))}</span>
+        <strong>${esc(TRACE_STAGE_NAMES[step.stageId] || ev.title || step.title)}</strong>
+        ${step.protocol ? `<span class="agent-muted">${esc(step.protocol)}</span>` : ""}
       </div>
-      ${rowsHtml}
-      ${detailBoxes ? `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;">${detailBoxes}</div>` : ""}`;
+      ${detailBoxes ? `<div class="agent-inspector-details">${detailBoxes}</div>` : ""}
+      ${rowsHtml && detailBoxes ? `<details class="agent-inspector-technical"><summary>技术证据</summary>${rowsHtml}</details>` : rowsHtml}`;
   }
 
   // ---- 右栏下方：六段分项核验明细折叠表 ----
@@ -438,20 +413,13 @@
         const isOpen = openStages.has(st.id);
         const detailHtml =
           st.details && st.details.length
-            ? st.details
-                .map(
-                  (g) =>
-                    `<div class="agent-detail-box"><h3>${esc(g.group)}</h3><ul>${(g.items || [])
-                      .map((line) => `<li>${esc(line)}</li>`)
-                      .join("")}</ul></div>`,
-                )
-                .join("")
+            ? st.details.map(renderDetailGroup).join("")
             : `<p class="agent-muted">暂无详细数据</p>`;
         return `<div class="agent-stage ${isOpen ? "open" : ""} ${st.status === "skip" ? "is-skip" : ""}" data-stage-id="${esc(st.id)}">
           <button type="button" class="agent-stage-head" data-stage-toggle="${esc(st.id)}">
             <div class="agent-stage-left">
               <span class="${stageDotClass(st.status)}"></span>
-              <span class="agent-stage-title">${esc(st.title)}</span>
+              <span class="agent-stage-title">${esc(DETAIL_STAGE_TITLES[st.id] || st.title)}</span>
               <span class="agent-stage-sum">${esc(st.summary || "待运行")}</span>
             </div>
             <div class="agent-stage-right">
@@ -490,7 +458,59 @@
       .join("");
   }
 
+  function formatBusinessParameter(line) {
+    const qos = line.match(/^(\S+) 原生保障（([^）]+)）：min=(None|[\d.]+) \/ max=(None|[\d.]+) Mbps → 队列 [^（]+（单步 ([\d.]+) ms）$/);
+    if (qos) {
+      const [, ue, action, min, max, elapsed] = qos;
+      const limits = [];
+      if (min !== "None") limits.push(`至少 ${Number(min)} Mbps`);
+      if (max !== "None") limits.push(`上限 ${Number(max)} Mbps`);
+      if (!limits.length) return line;
+      const reused = action === "幂等复用既有策略";
+      const result = reused ? "沿用现有保障" : action === "新建策略" ? "本轮首次配置" : "本轮完成配置";
+      const timeLabel = reused ? "核对用时" : "配置用时";
+      return `${ue} 下行${limits.join("、")}，${result}（${timeLabel} ${(Number(elapsed) / 1000).toFixed(2)} 秒）`;
+    }
+    const steering = line.match(/^业务引导（(\S+)）：网关 .* → 目标域 (edge|core) /)
+      || line.match(/^引导网关就绪（(\S+)）：.*，计划目标域 (edge|core)，/);
+    if (steering) {
+      return `${steering[1]} 引导网关已就绪，计划转发到${steering[2] === "edge" ? "边缘节点" : "核心节点"}`;
+    }
+    return line;
+  }
+
+  function formatEffectiveStage(stage) {
+    return {
+      ...stage,
+      summary: stage.status === "done" ? "业务配置已生效" : stage.summary,
+      details: stage.details?.map((detail) => {
+        if (detail.group !== "集群生效核验（T_end 停表）") return detail;
+        const items = (detail.items || []).filter((line) => !line.startsWith("编排计时终点") && !line.startsWith("OAI UPF 活跃队列"))
+          .map((line) => {
+            const budget = line.match(/^共享下行预算：已预留 ([\d.]+) Mbps \/ 剩余 ([\d.]+) Mbps$/);
+            return budget ? `已分配 ${Number(budget[1])} Mbps，还可分配 ${Number(budget[2])} Mbps` : line;
+          });
+        return { ...detail, group: "下行带宽", items };
+      }).filter((detail) => detail.items?.length),
+    };
+  }
+
   function syncJobToUI(job, isLivePoll = false) {
+    if (job?.stages?.some((stage) => stage.id === "policy")) {
+      job = {
+        ...job,
+        stages: job.stages.map((stage) => stage.id === "policy" ? {
+          ...stage,
+          title: "⑤ 配置业务参数",
+          summary: stage.status === "done" ? "UE 下行带宽配置完成"
+            : stage.status === "running" ? "正在配置 UE 下行带宽…"
+            : stage.summary?.replace("策略调整异常", "业务参数配置异常"),
+          details: stage.details?.map((detail) => ["策略写入与调整明细", "带宽保障配置与网关检查明细"].includes(detail.group) ? {
+            ...detail, group: "参数配置明细", items: detail.items?.map(formatBusinessParameter),
+          } : detail),
+        } : stage.id === "effective" && job.mode === "live" ? formatEffectiveStage(stage) : stage),
+      };
+    }
     currentJob = job;
     if (job) upsertTurn(job);
     const elBadge = $("#agent-startup-badge");

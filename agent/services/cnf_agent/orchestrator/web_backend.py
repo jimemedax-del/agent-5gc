@@ -147,9 +147,9 @@ def _blank_stages() -> list[dict[str, Any]]:
     return [
         {'id': 'decision', 'index': 1, 'title': '① 编排决策', 'status': 'idle', 'summary': '待运行', 'elapsedMs': None, 'details': []},
         {'id': 'validate', 'index': 2, 'title': '② 下发前校验', 'status': 'idle', 'summary': '待运行', 'elapsedMs': None, 'details': []},
-        {'id': 'dispatch', 'index': 3, 'title': '③ 下发', 'status': 'idle', 'summary': '待运行', 'elapsedMs': None, 'details': []},
-        {'id': 'container', 'index': 4, 'title': '④ 拉镜像或复用', 'status': 'idle', 'summary': '待运行', 'elapsedMs': None, 'details': []},
-        {'id': 'policy', 'index': 5, 'title': '⑤ 策略调整', 'status': 'idle', 'summary': '待运行', 'elapsedMs': None, 'details': []},
+        {'id': 'dispatch', 'index': 3, 'title': '③ 提交容器调度', 'status': 'idle', 'summary': '待运行', 'elapsedMs': None, 'details': []},
+        {'id': 'container', 'index': 4, 'title': '④ 等待容器就绪（拉取或者复用镜像）', 'status': 'idle', 'summary': '待运行', 'elapsedMs': None, 'details': []},
+        {'id': 'policy', 'index': 5, 'title': '⑤ 配置业务参数', 'status': 'idle', 'summary': '待运行', 'elapsedMs': None, 'details': []},
         {'id': 'effective', 'index': 6, 'title': '⑥ 配置生效', 'status': 'idle', 'summary': '待运行', 'elapsedMs': None, 'details': []},
     ]
 
@@ -837,13 +837,13 @@ class OrchestratorWebBackend:
             'to': 'upf',
             'via': ['steer', 'pcf_smf'],
             'kind': 'call',
-            'protocol': 'HTTP Route + N5/N4 PFCP',
-            'title': '业务路由与原生 QoS 策略调整',
-            'subtitle': s5.get('summary') or '写入引导转发策略及 PCF→SMF→PFCP→UPF 队列',
+            'protocol': 'HTTP 健康检查 + N5/N4 PFCP',
+            'title': '配置业务参数',
+            'subtitle': s5.get('summary') or '配置 UE 下行带宽',
             'elapsedMs': s5.get('elapsedMs'),
             'status': s5.get('status', 'idle'),
             'evidence': {
-                'title': '⑤ 策略调整与 PFCP 队列证据',
+                'title': '⑤ 参数配置证据',
                 'badge': _fmt_ms(s5.get('elapsedMs')),
                 'rows': pol_rows or ['未对真实 UPF 写入策略'],
                 'details': s5.get('details') or [],
@@ -1153,14 +1153,14 @@ class OrchestratorWebBackend:
                     details=[{'group': 'K8s 动态容器状态', 'items': c_items or ['使用就绪运行实例']}],
                 )
             elif event == 'executing':
-                self._update_stage(job_id, 'policy', status='running', summary='正在写入业务引导路由与 PCF→SMF→PFCP→UPF 带宽策略…', phase='policy')
+                self._update_stage(job_id, 'policy', status='running', summary='正在配置 UE 下行带宽…', phase='policy')
             elif event == 'measuring':
                 lr = payload.get('live_result') or {}
                 pol_ms = float(payload.get('policy_adjust_ms') or 0.0)
                 eff_ms = float(payload.get('config_effective_ms') or 0.0)
                 orch_total = float(payload.get('orchestration_total_ms') or 0.0)
                 if lr.get('ok', True):
-                    self._update_stage(job_id, 'policy', status='done', summary='引导网关路由与 UPF 原生带宽策略调整完成', elapsed_ms=pol_ms)
+                    self._update_stage(job_id, 'policy', status='done', summary='UE 下行带宽配置完成', elapsed_ms=pol_ms)
                     self._update_stage(job_id, 'effective', status='done', summary=f'集群只读核验生效，已达 T_end 停表（合计 {_fmt_ms(orch_total)}）', elapsed_ms=eff_ms, phase='post_verify')
                     with self.lock:
                         job = self.jobs[job_id]
@@ -1174,7 +1174,7 @@ class OrchestratorWebBackend:
                 else:
                     errs = [str(e) for e in (lr.get('errors') or []) if e]
                     err_hint = errs[0][:100] if errs else '策略写入或生效核验未通过'
-                    self._update_stage(job_id, 'policy', status='fail', summary=f'策略调整异常：{err_hint}', elapsed_ms=pol_ms)
+                    self._update_stage(job_id, 'policy', status='fail', summary=f'带宽保障配置异常：{err_hint}', elapsed_ms=pol_ms)
                     self._update_stage(job_id, 'effective', status='fail', summary='未通过生效核验', elapsed_ms=eff_ms)
 
         k8s_drv: K8sRuntimeDriver | None = None
@@ -1275,8 +1275,8 @@ class OrchestratorWebBackend:
             for st in qos_steps
         ]
         for sc in live_exec.get('steer_checks') or []:
-            pol_items.append(f"业务引导（{str(sc.get('slot') or '').upper()}）：网关 {sc.get('gateway_instance')} → 目标域 {sc.get('target_location')} ({sc.get('data_endpoint')})")
-        pol_details = [{'group': '策略写入与调整明细', 'items': pol_items or ['已提交原生保障策略']}]
+            pol_items.append(f"引导网关就绪（{str(sc.get('slot') or '').upper()}）：{sc.get('gateway_instance')}，计划目标域 {sc.get('target_location')}，网关入口 {sc.get('data_endpoint')}")
+        pol_details = [{'group': '带宽保障配置与网关检查明细', 'items': pol_items or ['已提交原生保障策略']}]
         if live_errors:
             pol_details.append({'group': '执行异常详情', 'items': live_errors})
 
@@ -1290,8 +1290,8 @@ class OrchestratorWebBackend:
         self._update_stage(
             job_id, 'policy', status='done' if policy_ok else 'fail',
             summary=(
-                '引导转发路由与 UPF 原生 QoS 策略写入完成'
-                if policy_ok else f"策略调整异常：{(live_errors[0][:120] if live_errors else '原生保障下发未通过')}"
+                'UE 下行带宽配置完成'
+                if policy_ok else f"带宽保障配置异常：{(live_errors[0][:120] if live_errors else '原生保障下发未通过')}"
             ),
             elapsed_ms=pol_ms,
             details=pol_details,
