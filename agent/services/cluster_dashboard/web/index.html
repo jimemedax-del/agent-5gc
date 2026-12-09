@@ -315,79 +315,96 @@
         </section>
         <section id="agent-view" class="view" aria-label="5GC智能体">
           <div class="agent-topbar panel">
-            <div class="agent-identity">
-              <span class="agent-emblem" data-icon="chip"></span>
-              <strong>5GC 编排智能体</strong>
+            <div class="agent-topbar-left">
+              <div class="agent-identity">
+                <span class="agent-emblem" data-icon="chip"></span>
+                <div>
+                  <strong>5GC 编排智能体</strong>
+                  <small class="agent-subline">需求 → 编排决策 → 确定性校验 → 容器与策略生效（T_end 停表）</small>
+                </div>
+              </div>
+              <div class="agent-mode-group" role="radiogroup" aria-label="执行方式">
+                <button type="button" class="agent-mode-btn" data-agent-mode="plan">方案确定</button>
+                <button type="button" class="agent-mode-btn" data-agent-mode="dry_run">离线演练</button>
+                <button type="button" class="agent-mode-btn active" data-agent-mode="live">集群落实</button>
+              </div>
+              <details class="agent-engine-menu" id="agent-engine-menu">
+                <summary>引擎：<strong id="agent-engine-label">DeepSeek</strong> ▾</summary>
+                <div class="agent-engine-pop">
+                  <button type="button" data-agent-provider="deepseek">DeepSeek</button>
+                  <button type="button" data-agent-provider="rule">规则基线</button>
+                </div>
+              </details>
             </div>
             <div class="agent-pills">
               <span class="agent-pill" id="agent-model-pill"><span class="agent-dot"></span>DeepSeek 检测中</span>
+              <span class="agent-pill" id="agent-k8s-pill"><span class="agent-dot"></span>动态容器：检测中</span>
+              <span class="agent-pill" id="agent-upf-pill"><span class="agent-dot"></span>UPF 预留：0.0 / 10.0M</span>
               <span class="agent-pill" id="agent-cluster-pill"><span class="agent-dot ok"></span>集群空闲</span>
+              <button type="button" class="agent-small-button danger" id="agent-global-reset-btn" title="逆序撤回驻留策略并将动态功能容器缩回 0 副本休眠基线">有序撤场归零</button>
             </div>
           </div>
 
+          <div id="agent-k8s-note" class="agent-k8s-note" hidden></div>
+
           <div class="agent-workbench">
             <div class="agent-col-left">
-              <section class="panel agent-card" aria-label="业务需求">
+              <section class="panel agent-card" aria-label="连续编排会话">
                 <header class="agent-card-head">
-                  <h2>业务需求</h2>
-                  <details class="agent-engine-menu" id="agent-engine-menu">
-                    <summary>引擎：<strong id="agent-engine-label">DeepSeek</strong></summary>
-                    <div class="agent-engine-pop">
-                      <button type="button" data-agent-provider="deepseek">DeepSeek</button>
-                      <button type="button" data-agent-provider="rule">规则基线</button>
-                    </div>
-                  </details>
+                  <h2>连续编排会话</h2>
+                  <div class="agent-stage-tools">
+                    <span id="agent-turn-count" class="agent-muted">0 轮</span>
+                    <button type="button" class="agent-small-button" id="agent-reset-btn">清空会话</button>
+                  </div>
                 </header>
 
-                <div class="agent-mode-group" role="radiogroup" aria-label="执行方式">
-                  <button type="button" class="agent-mode-btn" data-agent-mode="plan">方案确定</button>
-                  <button type="button" class="agent-mode-btn" data-agent-mode="dry_run">离线演练</button>
-                  <button type="button" class="agent-mode-btn active" data-agent-mode="live">集群落实</button>
-                </div>
+                <div id="agent-chat-stream" class="agent-chat-stream"></div>
 
-                <div class="agent-presets">
-                  <button type="button" class="agent-chip" data-agent-preset="dual">双链并发</button>
-                  <button type="button" class="agent-chip" data-agent-preset="overbudget">超额拦截</button>
-                  <button type="button" class="agent-chip" data-agent-preset="video_only">边缘视频</button>
-                </div>
-
-                <label class="sr-only" for="agent-input">业务需求输入</label>
-                <textarea id="agent-input" class="agent-textarea" rows="4" maxlength="4000" placeholder="输入业务需求，例如：为 UE1 开通边缘视频处理，下行不低于 5 Mbps…">为 UE1 开通边缘视频处理业务，要求下行带宽不低于 5 Mbps；
-同时为 UE2 开通核心网大传输业务，下行带宽限制在 4 Mbps 以内。</textarea>
-
-                <div id="agent-live-opts" class="agent-live-opts">
-                  <label class="agent-check">
-                    <span>并发下行测速（8秒）</span>
-                    <input type="checkbox" id="agent-opt-iperf" checked />
-                  </label>
-                  <label class="agent-check">
-                    <span>边缘视频处理核验</span>
-                    <input type="checkbox" id="agent-opt-video" checked />
-                  </label>
-                  <div class="agent-video-src" id="agent-video-src-box">
-                    <label class="agent-radio"><input type="radio" name="agent-video-src" value="builtin" checked />内置视频样本</label>
-                    <label class="agent-radio"><input type="radio" name="agent-video-src" value="upload" />上传本地 MP4</label>
+                <div class="agent-composer">
+                  <div class="agent-presets">
+                    <button type="button" class="agent-chip" data-agent-preset="video_only">UE1 边缘视频 5M</button>
+                    <button type="button" class="agent-chip" data-agent-preset="transfer_only">UE2 大传输 ≤4M</button>
+                    <button type="button" class="agent-chip" data-agent-preset="dual">双链并发</button>
+                    <button type="button" class="agent-chip" data-agent-preset="overbudget">超额拦截</button>
                   </div>
-                  <div class="agent-upload-row" id="agent-upload-row" hidden>
-                    <label class="agent-small-button">
-                      选择文件
-                      <input type="file" id="agent-video-file" accept="video/mp4,.mp4" hidden />
+
+                  <label class="sr-only" for="agent-input">量化业务需求输入</label>
+                  <textarea id="agent-input" class="agent-textarea" rows="3" maxlength="4000" placeholder="输入量化后的业务需求文本（交给系统起表，配置在集群核验生效停表）…">为 UE1 开通边缘视频处理业务，引导至边缘节点处理并交付，下行保障 5 Mbps。</textarea>
+
+                  <div id="agent-live-opts" class="agent-live-opts">
+                    <div class="agent-opts-caption">编排停表（T_end）后附加业务验证（耗时不计入编排）</div>
+                    <label class="agent-check">
+                      <span>启用下行发流测速（8 秒 iperf3）</span>
+                      <input type="checkbox" id="agent-opt-iperf" />
                     </label>
-                    <span id="agent-video-name" class="agent-muted">未选择</span>
+                    <label class="agent-check">
+                      <span>启用边缘视频传输核验</span>
+                      <input type="checkbox" id="agent-opt-video" />
+                    </label>
+                    <div class="agent-video-src" id="agent-video-src-box" hidden>
+                      <label class="agent-radio"><input type="radio" name="agent-video-src" value="builtin" checked />内置视频样本</label>
+                      <label class="agent-radio"><input type="radio" name="agent-video-src" value="upload" />上传本地 MP4</label>
+                    </div>
+                    <div class="agent-upload-row" id="agent-upload-row" hidden>
+                      <label class="agent-small-button">
+                        选择文件
+                        <input type="file" id="agent-video-file" accept="video/mp4,.mp4" hidden />
+                      </label>
+                      <span id="agent-video-name" class="agent-muted">未选择</span>
+                    </div>
                   </div>
-                </div>
 
-                <div id="agent-alert" class="agent-alert" role="alert" hidden></div>
+                  <div id="agent-alert" class="agent-alert" role="alert" hidden></div>
 
-                <div class="agent-actions">
-                  <button type="button" class="button primary" id="agent-run-btn"><span data-icon="arrow"></span>开始编排</button>
-                  <button type="button" class="button" id="agent-reset-btn">重置</button>
+                  <div class="agent-actions">
+                    <button type="button" class="button primary" id="agent-run-btn"><span data-icon="arrow"></span>发送并开始编排</button>
+                  </div>
                 </div>
               </section>
 
-              <section class="panel agent-card" aria-label="编排记录">
+              <section class="panel agent-card" aria-label="已保存记录">
                 <header class="agent-card-head">
-                  <h2>编排记录</h2>
+                  <h2>已保存编排记录</h2>
                   <span id="agent-saved-count" class="agent-muted">0 条</span>
                 </header>
                 <div id="agent-saved-list" class="agent-saved-list">
@@ -397,34 +414,32 @@
             </div>
 
             <div class="agent-col-right">
-              <section class="panel agent-card" aria-label="集群实时拓扑">
+              <section class="panel agent-card" aria-label="3GPP信令时序与六段计时">
                 <header class="agent-card-head">
-                  <h2>集群实时拓扑</h2>
-                  <div class="agent-k8s-actions">
-                    <button type="button" class="agent-small-button" id="agent-k8s-toggle">边缘视频处理 休眠/唤醒</button>
-                    <button type="button" class="agent-small-button" id="agent-k8s-migrate">边缘视频处理 迁移节点</button>
+                  <div>
+                    <h2>3GPP 网元交互时序 × 六段编排计时</h2>
+                    <p class="agent-muted">起点：量化需求提交（T_start） · 终点：配置在集群核验生效（T_end） · 点击任意行透视底层证据</p>
+                  </div>
+                  <div class="agent-stage-tools">
+                    <span id="agent-startup-badge" class="agent-badge neutral" hidden>待运行</span>
+                    <span id="agent-elapsed" class="agent-elapsed">编排合计：—</span>
+                    <button type="button" class="agent-small-button" id="agent-k8s-toggle" title="手动切换边缘视频容器休眠/唤醒">视频容器 休眠/唤醒</button>
                   </div>
                 </header>
-                <div class="agent-topo-wrap">
-                  <canvas id="agent-topo-canvas" width="760" height="330"></canvas>
-                  <span class="agent-topo-badge" id="agent-topo-phase">集群空闲</span>
-                  <div class="agent-node-pop" id="agent-node-pop" hidden></div>
-                  <div class="agent-topo-legend">
-                    <div class="agent-legend-items">
-                      <span><i class="dot-base"></i>基础网元</span>
-                      <span><i class="dot-nf"></i>网络功能</span>
-                    </div>
-                    <span id="agent-topo-util" class="agent-mono">功能 CPU 预留 450m · 节省 0%</span>
-                  </div>
-                </div>
-                <div id="agent-k8s-note" class="agent-k8s-note" hidden></div>
+
+                <div id="agent-compare-bar" class="agent-compare-bar" hidden></div>
+
+                <div id="agent-callflow" class="agent-callflow"></div>
+
+                <div id="agent-post-box" class="agent-post-box" hidden></div>
+
+                <div id="agent-inspector" class="agent-inspector"></div>
               </section>
 
-              <section class="panel agent-card" aria-label="编排过程">
+              <section class="panel agent-card" aria-label="六段分项明细">
                 <header class="agent-card-head">
-                  <h2>编排过程</h2>
+                  <h2>六段分项核验明细</h2>
                   <div class="agent-stage-tools">
-                    <span id="agent-elapsed" class="agent-elapsed">总耗时：—</span>
                     <button type="button" class="agent-small-button" id="agent-toggle-all">全部展开 / 折叠</button>
                   </div>
                 </header>
@@ -440,10 +455,17 @@
                 <h2 id="agent-modal-title">编排已完成</h2>
               </div>
               <div id="agent-modal-summary" class="agent-modal-summary"></div>
+              <div id="agent-modal-lifecycle" class="agent-modal-lifecycle" hidden>
+                <div class="agent-lifecycle-prompt">本次业务请求已执行完毕，请选择后续集群运行态处理方式：</div>
+                <div class="agent-lifecycle-btns">
+                  <button type="button" class="button primary" id="agent-modal-retain">保留运行态（供复用 / 叠加）</button>
+                  <button type="button" class="button" id="agent-modal-reset">有序撤场归零（回到初态）</button>
+                </div>
+              </div>
               <div class="agent-dialog-actions">
                 <button type="button" class="button" id="agent-modal-close">关闭</button>
                 <button type="button" class="button" id="agent-modal-export">导出 JSON</button>
-                <button type="button" class="button primary" id="agent-modal-save">保存记录</button>
+                <button type="button" class="button" id="agent-modal-save">保存记录</button>
               </div>
             </div>
           </dialog>

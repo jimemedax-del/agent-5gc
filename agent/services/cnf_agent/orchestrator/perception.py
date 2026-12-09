@@ -43,17 +43,49 @@ RemoteBatchFetcher = Callable[[str, dict[str, str], float], dict[str, dict[str, 
 DashboardFetcher = Callable[[str, float], dict[str, Any]]
 
 _REMOTE_BATCH_TEMPLATE = """import json, sys, urllib.request
-payload = json.loads({payload_literal})
+payload = json.loads(__PAYLOAD_LITERAL__)
 timeout = float(payload.get("timeout", 15.0))
-opener = urllib.request.build_opener(urllib.request.ProxyHandler({{}}))
-out = {{}}
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+out = {}
 for fid, url in payload["urls"].items():
     try:
         req = urllib.request.Request(url, method="GET")
         with opener.open(req, timeout=timeout) as resp:
-            out[fid] = {{"ok": True, "data": json.loads(resp.read().decode("utf-8"))}}
+            data = json.loads(resp.read().decode("utf-8"))
+        if fid == "native-assurance" and isinstance(data, dict):
+            inst_id = (data.get("instance") or {}).get("instance_id")
+            if inst_id:
+                try:
+                    import pathlib, sqlite3
+                    db_path = pathlib.Path("/home/lhm/.work/r3-functions/assure/instances") / inst_id / "records.sqlite"
+                    if db_path.is_file():
+                        allocs = []
+                        with sqlite3.connect(str(db_path)) as db:
+                            rows = db.execute("SELECT b.service_id, b.binding_ref, h.private_ref FROM assure_bindings b JOIN assure_heads h ON b.binding_ref = h.binding_ref").fetchall()
+                            for sid, bref, pref in rows:
+                                b_row = db.execute("SELECT body FROM records WHERE ref=?", (bref,)).fetchone()
+                                p_row = db.execute("SELECT body FROM records WHERE ref=?", (pref,)).fetchone()
+                                if b_row and p_row:
+                                    b_c = json.loads(b_row[0]).get("content") or {}
+                                    p_c = json.loads(p_row[0]).get("content") or {}
+                                    supi = str(b_c.get("supi") or "")
+                                    slot = "ue1" if supi.endswith("0001") else ("ue2" if supi.endswith("0002") else None)
+                                    gbr_k = float(p_c.get("gbr_kbps") or 0.0)
+                                    mbr_k = float(p_c.get("mbr_kbps") or 0.0)
+                                    allocs.append({
+                                        "service_id": sid,
+                                        "user_slot": slot,
+                                        "supi": supi,
+                                        "committed_mbps": round(gbr_k / 1000.0, 3),
+                                        "mbr_mbps": round(mbr_k / 1000.0, 3),
+                                        "class_id": (p_c.get("class") or {}).get("class_id"),
+                                    })
+                        data["_resident_allocations"] = allocs
+                except Exception:
+                    pass
+        out[fid] = {"ok": True, "data": data}
     except Exception as exc:
-        out[fid] = {{"ok": False, "error": str(exc)}}
+        out[fid] = {"ok": False, "error": str(exc)}
 sys.stdout.write(json.dumps(out, ensure_ascii=False))
 """
 
@@ -80,7 +112,7 @@ def fetch_remote_loopback_batch(
 ) -> dict[str, dict[str, Any]]:
     """Probe multiple loopback HTTP endpoints on one VM in a single SSH call."""
     payload_json = json.dumps({'timeout': timeout, 'urls': urls}, ensure_ascii=False)
-    script = _REMOTE_BATCH_TEMPLATE.format(payload_literal=json.dumps(payload_json))
+    script = _REMOTE_BATCH_TEMPLATE.replace('__PAYLOAD_LITERAL__', json.dumps(payload_json))
     kwargs = {'creationflags': subprocess.CREATE_NO_WINDOW} if sys.platform == 'win32' else {}
     completed = subprocess.run(
         [
@@ -318,6 +350,14 @@ class ClusterPerceptor:
             )
 
         observed_at = _parse_iso((raw.get('instance') or {}).get('observed_at'), fallback_at)
+        resident_allocs = raw.get('_resident_allocations')
+        has_live_allocs = isinstance(resident_allocs, list)
+        committed_mbps = (
+            round(min(10.0, sum(float(a.get('committed_mbps') or 0.0) for a in resident_allocs)), 3)
+            if has_live_allocs
+            else None
+        )
+        headroom_mbps = round(10.0 - committed_mbps, 3) if committed_mbps is not None else None
         pool = CapacityItem(
             pool_ref='r3-native-qos-dl-root',
             ref=make_ref('cap-pool', {'backend_ref': backend_ref, 'generation_ref': generation_ref}),
@@ -331,18 +371,18 @@ class ClusterPerceptor:
                 'deduplication': 'direct_pdu_parent_classes_only',
             },
             limit=10.0,
-            committed=None,
-            headroom=None,
-            allocations=(),
+            committed=committed_mbps,
+            headroom=headroom_mbps,
+            allocations=tuple(resident_allocs) if has_live_allocs else (),
             observed_at=observed_at,
             evidence_refs=tuple((raw.get('instance') or {}).get('evidence_refs') or ()),
         )
         return ObservationCollection(
-            status='partial',
+            status='complete' if has_live_allocs else 'partial',
             scope={'cluster_ref': CLUSTER_REF, 'pool_refs': ['r3-native-qos-dl-root']},
             items=(pool,),
             evidence_refs=pool.evidence_refs,
-            issues=('live_committed_bandwidth_requires_per_binding_state_query',),
+            issues=() if has_live_allocs else ('live_committed_bandwidth_requires_per_binding_state_query',),
         )
 
     def observe(self) -> tuple[ObservationSnapshot, FunctionCatalog]:

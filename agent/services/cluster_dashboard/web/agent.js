@@ -1,48 +1,37 @@
 "use strict";
 
 (() => {
-  // 严格沿用观测台配色：基础网元（深海蓝）与网络功能（青绿）
-  const BASE_COL = "#2c5282";
-  const NF_COL = "#1ca8a8";
-  const ERR_COL = "#db5d64";
-
   const PRESETS = {
+    video_only: "为 UE1 开通边缘视频处理业务，引导至边缘节点处理并交付，下行保障 5 Mbps。",
+    transfer_only: "为 UE2 开通核心网大传输业务，下行带宽限制在 4 Mbps 以内。",
     dual: "为 UE1 开通边缘视频处理业务，要求下行带宽不低于 5 Mbps；\n同时为 UE2 开通核心网大传输业务，下行带宽限制在 4 Mbps 以内。",
     overbudget:
       "为 UE1 开通边缘视频处理业务要求下行不低于 7 Mbps；\n同时为 UE2 开通核心网大传输业务要求下行不低于 5 Mbps。",
-    video_only:
-      "为 UE1 开通边缘视频处理业务，引导至边缘节点处理并交付，下行保障 5 Mbps。",
   };
 
+  const LANE_IDS = ["agent", "k8s", "steer", "pcf_smf", "upf"];
+  const LANE_LABELS = {
+    agent: "Agent 编排器",
+    k8s: "K8s API",
+    steer: "引导网关",
+    pcf_smf: "PCF / SMF",
+    upf: "OAI UPF",
+  };
+  const LANE_X = { agent: 50, k8s: 150, steer: 250, pcf_smf: 350, upf: 450 };
+
   let backend = null;
+  let k8sState = null;
   let currentMode = "live";
   let currentProvider = "deepseek";
   let currentJob = null;
+  let sessionTurns = [];
   let uploadedVideo = null;
   let pollTimer = null;
   let tickTimer = null;
   let pollFailCount = 0;
   let modalShownForJobId = null;
+  let selectedStepId = "cf-decision";
   const openStages = new Set();
-
-  // 圆形拓扑实时状态
-  const topo = {
-    phase: "idle",
-    upfLoad: 0,
-    targetLoad: 0,
-    dualFlow: true,
-    k8sAvailable: false,
-    videoActive: null,
-    videoAlpha: 1,
-    videoNode: "ran-test",
-    cpuReservedM: null,
-    cpuSavedPct: null,
-    functions: {},
-    metrics: {},
-    selectedKey: null,
-    hits: [],
-    t: 0,
-  };
 
   function showAlert(msg = "") {
     const el = $("#agent-alert");
@@ -74,11 +63,24 @@
 
   function defaultStages() {
     return [
-      { id: "perceive", index: 1, title: "① 现场感知", status: "idle", summary: "待运行", elapsedMs: null, details: [] },
-      { id: "plan", index: 2, title: "② 方案规划与校验", status: "idle", summary: "待运行", elapsedMs: null, details: [] },
-      { id: "execute", index: 3, title: "③ 配置下发", status: "idle", summary: "待运行", elapsedMs: null, details: [] },
-      { id: "measure", index: 4, title: "④ 业务实测与反馈", status: "idle", summary: "待运行", elapsedMs: null, details: [] },
-      { id: "recover", index: 5, title: "⑤ 撤场与恢复", status: "idle", summary: "待运行", elapsedMs: null, details: [] },
+      { id: "decision", index: 1, title: "① 编排决策", status: "idle", summary: "待输入量化需求（含环境感知与首轮方案生成）", elapsedMs: null, details: [] },
+      { id: "validate", index: 2, title: "② 下发前校验", status: "idle", summary: "待执行 6 项确定性约束校验", elapsedMs: null, details: [] },
+      { id: "dispatch", index: 3, title: "③ 下发", status: "idle", summary: "待展开 DAG 波次并向 K8s 提交目标状态", elapsedMs: null, details: [] },
+      { id: "container", index: 4, title: "④ 拉镜像或复用", status: "idle", summary: "待判定 0→1 冷启动拉起或热实例复用", elapsedMs: null, details: [] },
+      { id: "policy", index: 5, title: "⑤ 策略调整", status: "idle", summary: "待写入引导转发路由与 UPF 原生带宽队列", elapsedMs: null, details: [] },
+      { id: "effective", index: 6, title: "⑥ 配置生效", status: "idle", summary: "待集群只读核验生效（到达 T_end 停表）", elapsedMs: null, details: [] },
+    ];
+  }
+
+  function defaultCallFlowSteps(stages) {
+    const map = Object.fromEntries((stages || defaultStages()).map((s) => [s.id, s]));
+    return [
+      { id: "cf-decision", stageIndex: "①", stageId: "decision", from: "agent", to: "agent", kind: "self", protocol: "Perception + LLM/Rule", title: "编排决策（感知 + 首轮方案生成）", subtitle: map.decision?.summary, elapsedMs: map.decision?.elapsedMs, status: map.decision?.status || "idle", evidence: { title: "① 编排决策证据", badge: fmtMs(map.decision?.elapsedMs), rows: ["等待提交量化业务需求起表（T_start）"], details: map.decision?.details || [] } },
+      { id: "cf-validate", stageIndex: "②", stageId: "validate", from: "agent", to: "agent", kind: "self", protocol: "Deterministic Gate (6 Rules)", title: "下发前确定性安全校验", subtitle: map.validate?.summary, elapsedMs: map.validate?.elapsedMs, status: map.validate?.status || "idle", evidence: { title: "② 下发前校验回执", badge: fmtMs(map.validate?.elapsedMs), rows: ["核验引用绑定、新鲜度、来源、完整性、目录依赖与 10M 共享预算"], details: map.validate?.details || [] } },
+      { id: "cf-dispatch", stageIndex: "③", stageId: "dispatch", from: "agent", to: "k8s", kind: "call", protocol: "DAG + AppsV1 PATCH", title: "编排指令转译与下发", subtitle: map.dispatch?.summary, elapsedMs: map.dispatch?.elapsedMs, status: map.dispatch?.status || "idle", evidence: { title: "③ 下发指令证据", badge: fmtMs(map.dispatch?.elapsedMs), rows: ["展开拓扑波次并向 K8s 控制面提交 Deployment 目标状态"], details: map.dispatch?.details || [] } },
+      { id: "cf-container", stageIndex: "④", stageId: "container", from: "k8s", to: "agent", kind: "return", protocol: "Pod Readiness (0→1 / 1/1)", title: "拉镜像或复用", subtitle: map.container?.summary, elapsedMs: map.container?.elapsedMs, status: map.container?.status || "idle", evidence: { title: "④ 容器拉起或复用证据", badge: fmtMs(map.container?.elapsedMs), rows: ["区分第一次 0 副本冷启动拉起与第二次热实例直接复用"], details: map.container?.details || [] } },
+      { id: "cf-policy", stageIndex: "⑤", stageId: "policy", from: "agent", to: "upf", via: ["steer", "pcf_smf"], kind: "call", protocol: "Route + N5/N4 PFCP", title: "业务路由与原生 QoS 策略调整", subtitle: map.policy?.summary, elapsedMs: map.policy?.elapsedMs, status: map.policy?.status || "idle", evidence: { title: "⑤ 策略调整证据", badge: fmtMs(map.policy?.elapsedMs), rows: ["写入引导网关路由及 PCF → SMF → PFCP → OAI UPF 带宽队列"], details: map.policy?.details || [] } },
+      { id: "cf-effective", stageIndex: "⑥", stageId: "effective", from: "upf", to: "agent", via: ["k8s", "steer"], kind: "return", protocol: "Read-only HTB Verify", title: "配置集群生效核验（T_end 停表）", subtitle: map.effective?.summary, elapsedMs: map.effective?.elapsedMs, status: map.effective?.status || "idle", evidence: { title: "⑥ 配置生效核验证据", badge: fmtMs(map.effective?.elapsedMs), rows: ["只读确认容器 Ready、路由激活且 UPF 策略 installed 即停表"], details: map.effective?.details || [] } },
     ];
   }
 
@@ -93,6 +95,340 @@
     return "agent-dot";
   }
 
+  function startupBadgeClass(mode) {
+    if (mode === "cold_start") return "agent-badge cold";
+    if (mode === "reuse") return "agent-badge reuse";
+    return "agent-badge neutral";
+  }
+
+  function upsertTurn(job) {
+    if (!job || !job.id) return;
+    const idx = sessionTurns.findIndex((t) => t.id === job.id);
+    if (idx >= 0) sessionTurns[idx] = job;
+    else sessionTurns.push(job);
+  }
+
+  function updateHeaderPills() {
+    if (!backend) return;
+    const modelPill = $("#agent-model-pill");
+    if (modelPill) {
+      modelPill.innerHTML = `<span class="agent-dot ${backend.configured ? "ok" : "err"}"></span>${backend.configured ? "DeepSeek 就绪" : "未配置密钥"}`;
+    }
+    const busy = Boolean(backend.clusterBusy || (currentJob && currentJob.status === "running" && currentJob.mode === "live"));
+    const clusterPill = $("#agent-cluster-pill");
+    if (clusterPill) {
+      clusterPill.innerHTML = `<span class="agent-dot ${busy ? "busy" : "ok"}"></span>${busy ? "集群操作中" : "集群空闲"}`;
+    }
+
+    const k8sPill = $("#agent-k8s-pill");
+    if (k8sPill) {
+      if (k8sState && k8sState.available) {
+        const fns = Object.values(k8sState.functions || {});
+        const readyCnt = fns.filter((f) => f.ready).length;
+        k8sPill.innerHTML = `<span class="agent-dot ${readyCnt > 0 ? "ok" : ""}"></span>动态容器：${readyCnt}/${fns.length || 3} 运行中`;
+      } else {
+        k8sPill.innerHTML = `<span class="agent-dot"></span>动态容器：待查询`;
+      }
+    }
+
+    const upfPill = $("#agent-upf-pill");
+    if (upfPill) {
+      const res = backend.resident || {};
+      const comm = Number(res.committedMbps || 0).toFixed(1);
+      const lim = Number(res.limitMbps || 10).toFixed(1);
+      upfPill.innerHTML = `<span class="agent-dot ${Number(comm) > 0 ? "busy" : "ok"}"></span>UPF 预留：${comm} / ${lim}M`;
+    }
+
+    const running = Boolean(currentJob && currentJob.status === "running");
+    const runBtn = $("#agent-run-btn");
+    if (runBtn) runBtn.disabled = running;
+    const globalResetBtn = $("#agent-global-reset-btn");
+    if (globalResetBtn) globalResetBtn.disabled = running || !backend.enabled;
+  }
+
+  // ---- 左栏：连续编排会话流渲染 ----
+  function renderChatStream() {
+    const host = $("#agent-chat-stream");
+    const cntEl = $("#agent-turn-count");
+    if (cntEl) cntEl.textContent = `${sessionTurns.length} 轮`;
+    if (!host) return;
+
+    if (!sessionTurns.length) {
+      host.innerHTML = `<div class="agent-chat-empty">
+        <strong>连续编排会话已就绪</strong><br />
+        1. 发送量化业务需求后立即从 <code>T_start</code> 开始记时，集群核验配置生效即在 <code>T_end</code> 停表（测速与视频传输不计入编排耗时）。<br />
+        2. 首次从 0 副本拉起容器记为<strong>冷启动</strong>；跑完选择<strong>【保留运行态】</strong>后继续发送下一轮请求，即可直接实测<strong>第二次实例复用</strong>、跨 UE 业务叠加或在线带宽调整。
+      </div>`;
+      return;
+    }
+
+    host.innerHTML = sessionTurns
+      .map((turn, i) => {
+        const isSel = currentJob && currentJob.id === turn.id;
+        const msgText = (turn.messages || []).join("；");
+        const stMode = turn.startupMode;
+        const stLabel = turn.startupLabel || turn.modeLabel || "编排";
+        const orchText = turn.orchestrationText || turn.elapsedText || "计时中…";
+        const statusBadge =
+          turn.status === "running"
+            ? `<span class="agent-badge neutral">执行中</span>`
+            : turn.passed
+              ? `<span class="agent-badge ok">生效通过</span>`
+              : turn.status === "blocked"
+                ? `<span class="agent-badge err">校验拦截</span>`
+                : `<span class="agent-badge err">执行异常</span>`;
+
+        const replanHtml =
+          turn.replan && turn.replan.triggered
+            ? `<div class="agent-turn-replan">↳ 局部重规划（独立单列）：${esc(fmtMs(turn.replan.elapsedMs))}（${esc(turn.replan.rounds)} 轮）</div>`
+            : "";
+
+        const postItems = turn.postVerification?.items || [];
+        const postHtml = postItems.length
+          ? `<div class="agent-turn-post">附加验证（不计入编排）：${esc(postItems.join(" ｜ "))}</div>`
+          : "";
+
+        let actionHtml = "";
+        if (turn.status !== "running") {
+          const btns = [];
+          if (turn.mode === "live" && turn.retentionState === "pending_choice") {
+            btns.push(`<button type="button" class="agent-small-button primary-mini" data-turn-lifecycle="retain" data-job-id="${esc(turn.id)}">保留运行态</button>`);
+            btns.push(`<button type="button" class="agent-small-button danger" data-turn-lifecycle="reset" data-job-id="${esc(turn.id)}">有序撤场归零</button>`);
+          } else if (turn.mode === "live" && turn.retentionState === "retained") {
+            btns.push(`<span class="agent-retention-tag retained">✓ 已保留运行态（容器与策略驻留）</span>`);
+            btns.push(`<button type="button" class="agent-small-button danger" data-turn-lifecycle="reset" data-job-id="${esc(turn.id)}">撤场归零</button>`);
+          } else if (turn.mode === "live" && turn.retentionState === "reset") {
+            btns.push(`<span class="agent-retention-tag reset">已撤场归零（0 副本基线）</span>`);
+          }
+          btns.push(`<button type="button" class="agent-small-button" data-turn-export="${esc(turn.id)}">导出 JSON</button>`);
+          if (!turn.saved) {
+            btns.push(`<button type="button" class="agent-small-button" data-turn-save="${esc(turn.id)}">保存</button>`);
+          }
+          actionHtml = `<div class="agent-turn-actions">${btns.join("")}</div>`;
+        }
+
+        return `<div class="agent-turn ${isSel ? "selected" : ""}" data-select-turn="${esc(turn.id)}">
+          <div class="agent-turn-user">
+            <span class="agent-turn-idx">第 ${esc(turn.turnIndex || i + 1)} 轮</span>
+            <div class="agent-turn-msg">${esc(msgText)}</div>
+          </div>
+          <div class="agent-turn-reply">
+            <div class="agent-turn-meta">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                ${statusBadge}
+                <span class="${startupBadgeClass(stMode)}">${esc(stLabel)}</span>
+              </div>
+              <span class="agent-turn-total">编排合计：${esc(orchText)}</span>
+            </div>
+            ${replanHtml}
+            ${postHtml}
+            ${actionHtml}
+          </div>
+        </div>`;
+      })
+      .join("");
+  }
+
+  // ---- 右栏顶部：自动识别会话内「第一次冷启动 vs 第二次复用」并渲染对比条 ----
+  function renderCompareBar() {
+    const bar = $("#agent-compare-bar");
+    if (!bar) return;
+    const colds = sessionTurns.filter((t) => t.passed && t.startupMode === "cold_start" && finite(t.orchestrationMs));
+    const reuses = sessionTurns.filter((t) => t.passed && t.startupMode === "reuse" && finite(t.orchestrationMs));
+    if (!colds.length || !reuses.length) {
+      bar.hidden = true;
+      return;
+    }
+    const c = colds[colds.length - 1];
+    const r = reuses[reuses.length - 1];
+    const cStage4 = (c.stages || []).find((s) => s.id === "container")?.elapsedMs ?? 0;
+    const rStage4 = (r.stages || []).find((s) => s.id === "container")?.elapsedMs ?? 0;
+    const savedMs = c.orchestrationMs - r.orchestrationMs;
+    const savedPct = c.orchestrationMs > 0 ? ((savedMs / c.orchestrationMs) * 100).toFixed(1) : "0.0";
+
+    bar.innerHTML = `<div><strong>冷启动 vs 第二次复用实测对照</strong> <span class="agent-muted">（第 ${esc(c.turnIndex)} 轮 vs 第 ${esc(r.turnIndex)} 轮）</span></div>
+      <div class="agent-compare-metrics">
+        <span>④ 拉镜像/复用：<strong>${esc(fmtMs(cStage4))} → ${esc(fmtMs(rStage4))}</strong></span>
+        <span>编排合计：<strong>${esc(fmtMs(c.orchestrationMs))} → ${esc(fmtMs(r.orchestrationMs))}</strong>（${savedMs >= 0 ? `缩短 ${esc(savedPct)}%` : "策略增量变更"}）</span>
+      </div>`;
+    bar.hidden = false;
+  }
+
+  // ---- 右栏核心：3GPP 5 列网元信令交互时序图 SVG 渲染 ----
+  function drawRowSvg(step) {
+    const lifelines = LANE_IDS.map(
+      (id) => `<line x1="${LANE_X[id]}" y1="0" x2="${LANE_X[id]}" y2="46" stroke="#d9e2ec" stroke-width="1.2" stroke-dasharray="3,3" />`,
+    ).join("");
+
+    const color =
+      step.status === "fail"
+        ? "#db5d64"
+        : step.kind === "replan"
+          ? "#d97706"
+          : step.status === "running"
+            ? "#d97706"
+            : step.status === "done"
+              ? "#0f766e"
+              : "#94a3b8";
+
+    const x1 = LANE_X[step.from] || 50;
+    const x2 = LANE_X[step.to] || 50;
+
+    if (x1 === x2) {
+      const fill = step.kind === "replan" ? "#fffbeb" : step.status === "done" ? "#f0fdfa" : "#f8fafc";
+      return `<svg viewBox="0 0 500 46" preserveAspectRatio="none" aria-hidden="true">
+        ${lifelines}
+        <rect x="${x1 - 42}" y="10" width="175" height="26" rx="6" fill="${fill}" stroke="${color}" stroke-width="1.5" />
+        <text x="${x1 + 45}" y="26" text-anchor="middle" fill="${color}" font-size="11" font-weight="600" font-family="ui-monospace, Consolas, monospace">${esc(step.protocol || "")}</text>
+      </svg>`;
+    }
+
+    const goRight = x2 > x1;
+    const endX = goRight ? x2 - 6 : x2 + 6;
+    const arrowPts = goRight
+      ? `${x2},26 ${x2 - 8},21.5 ${x2 - 8},30.5`
+      : `${x2},26 ${x2 + 8},21.5 ${x2 + 8},30.5`;
+    const dash = step.kind === "return" ? 'stroke-dasharray="5,3"' : "";
+    const midX = (x1 + x2) / 2;
+
+    const viaDots = (step.via || [])
+      .map((vid) => {
+        const vx = LANE_X[vid];
+        return vx ? `<circle cx="${vx}" cy="26" r="3.5" fill="#ffffff" stroke="${color}" stroke-width="1.6" />` : "";
+      })
+      .join("");
+
+    return `<svg viewBox="0 0 500 46" preserveAspectRatio="none" aria-hidden="true">
+      ${lifelines}
+      <circle cx="${x1}" cy="26" r="3.5" fill="${color}" />
+      <line x1="${x1}" y1="26" x2="${endX}" y2="26" stroke="${color}" stroke-width="1.9" ${dash} />
+      <polygon points="${arrowPts}" fill="${color}" />
+      ${viaDots}
+      <text x="${midX}" y="16" text-anchor="middle" fill="${color}" font-size="10.8" font-weight="600" font-family="ui-monospace, Consolas, monospace">${esc(step.protocol || "")}</text>
+    </svg>`;
+  }
+
+  function getCallFlowSteps(job) {
+    if (job?.callFlow?.steps?.length) return job.callFlow.steps;
+    return defaultCallFlowSteps(job?.stages);
+  }
+
+  function renderCallFlow(job) {
+    const host = $("#agent-callflow");
+    if (!host) return;
+    const steps = getCallFlowSteps(job);
+    const maxMs = Math.max(1, ...steps.map((s) => Number(s.elapsedMs || 0)));
+    if (!steps.some((s) => s.id === selectedStepId)) {
+      selectedStepId = steps[0]?.id || "cf-decision";
+    }
+
+    const lanesHtml = LANE_IDS.map((id) => `<div><span class="cf-lane-box">${esc(LANE_LABELS[id])}</span></div>`).join("");
+
+    const rowsHtml = steps
+      .map((st) => {
+        const pctWidth = st.elapsedMs != null && st.elapsedMs > 0 ? Math.max(4, Math.min(100, (st.elapsedMs / maxMs) * 100)) : 0;
+        const active = st.id === selectedStepId;
+        const cls = [
+          "cf-row",
+          active ? "active" : "",
+          st.kind === "replan" ? "is-replan" : "",
+          st.status === "skip" ? "is-skip" : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+
+        return `<div class="${cls}" data-cf-step="${esc(st.id)}">
+          <div class="cf-meta">
+            <div class="cf-meta-top">
+              <span class="cf-stage-name"><span class="${stageDotClass(st.status)}"></span>${esc(st.stageIndex)} ${esc(st.title.split("（")[0])}</span>
+              <span class="cf-stage-dur">${esc(fmtMs(st.elapsedMs))}</span>
+            </div>
+            <div class="cf-bar-track"><div class="cf-bar-fill" style="width:${pctWidth.toFixed(1)}%"></div></div>
+            <div class="cf-sub" title="${esc(st.subtitle || "")}">${esc(st.subtitle || "待运行")}</div>
+          </div>
+          <div class="cf-diagram">${drawRowSvg(st)}</div>
+        </div>`;
+      })
+      .join("");
+
+    let stopBanner = `<div class="cf-stop-banner pending"><span>⏱ 编排计时终点（T_end）：等待配置在集群核验生效后停表</span><span>—</span></div>`;
+    if (job) {
+      if (job.orchestrationLocked && job.passed !== false) {
+        stopBanner = `<div class="cf-stop-banner">
+          <span>🏁 T_end 编排计时已停表（全部配置已在集群核验生效 · ${esc(job.startupLabel || job.modeLabel)}）</span>
+          <span>编排合计：${esc(job.orchestrationText || fmtMs(job.orchestrationMs))}</span>
+        </div>`;
+      } else if (job.status === "blocked" || job.status === "failed") {
+        stopBanner = `<div class="cf-stop-banner failed">
+          <span>✕ 编排未达生效终点（${esc(job.status === "blocked" ? "安全校验拦截，集群零变更" : "执行异常中断")}）</span>
+          <span>耗时：${esc(job.orchestrationText || job.elapsedText || "—")}</span>
+        </div>`;
+      }
+    }
+
+    host.innerHTML = `<div class="cf-grid">
+      <div class="cf-header">
+        <div>六段计时分解（T_start → T_end）</div>
+        <div class="cf-lanes-head">${lanesHtml}</div>
+      </div>
+      ${rowsHtml}
+      ${stopBanner}
+    </div>`;
+
+    renderInspector(steps.find((s) => s.id === selectedStepId) || steps[0]);
+    renderPostBox(job);
+  }
+
+  function renderPostBox(job) {
+    const box = $("#agent-post-box");
+    if (!box) return;
+    const pv = job?.postVerification;
+    if (!pv || (!pv.enabled && !(pv.items && pv.items.length))) {
+      box.hidden = true;
+      return;
+    }
+    const statusText = pv.status === "running" ? "正在执行业务发流验证（编排秒表已锁定）…" : "已完成（以下耗时严格排除在编排计时之外）";
+    const extraDur = [];
+    if (pv.iperfMs > 0) extraDur.push(`测速 ${fmtMs(pv.iperfMs)}`);
+    if (pv.videoMs > 0) extraDur.push(`视频闭环 ${fmtMs(pv.videoMs)}`);
+    const itemsHtml = (pv.items || []).length
+      ? `<ul class="agent-post-list">${pv.items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`
+      : `<div class="agent-muted">等待业务流核验返回…</div>`;
+
+    box.innerHTML = `<div class="agent-post-head">
+        <span>编排停表（T_end）后附加业务验证 · ${esc(statusText)}</span>
+        <span class="agent-mono">${esc(extraDur.join(" · "))}</span>
+      </div>
+      ${itemsHtml}`;
+    box.hidden = false;
+  }
+
+  function renderInspector(step) {
+    const host = $("#agent-inspector");
+    if (!host || !step) return;
+    const ev = step.evidence || { title: step.title, badge: fmtMs(step.elapsedMs), rows: [], details: [] };
+    const rowsHtml = (ev.rows || []).length
+      ? `<div class="agent-inspector-rows">${ev.rows.map((r) => `<div>${esc(r)}</div>`).join("")}</div>`
+      : "";
+    const detailBoxes = (ev.details || [])
+      .slice(0, 2)
+      .map(
+        (g) =>
+          `<div class="agent-detail-box"><h3>${esc(g.group)}</h3><ul>${(g.items || [])
+            .map((line) => `<li>${esc(line)}</li>`)
+            .join("")}</ul></div>`,
+      )
+      .join("");
+
+    host.innerHTML = `<div class="agent-inspector-head">
+        <strong>证据透视 · ${esc(ev.title || step.title)}</strong>
+        <span class="agent-badge neutral">${esc(ev.badge || fmtMs(step.elapsedMs))}</span>
+      </div>
+      ${rowsHtml}
+      ${detailBoxes ? `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;">${detailBoxes}</div>` : ""}`;
+  }
+
+  // ---- 右栏下方：六段分项核验明细折叠表 ----
   function renderStages(stages) {
     const host = $("#agent-stages");
     if (!host) return;
@@ -131,8 +467,10 @@
 
   function renderSavedList(saved) {
     const list = saved || [];
-    $("#agent-saved-count").textContent = `${list.length} 条`;
+    const cnt = $("#agent-saved-count");
+    if (cnt) cnt.textContent = `${list.length} 条`;
     const host = $("#agent-saved-list");
+    if (!host) return;
     if (!list.length) {
       host.innerHTML = `<p class="agent-muted">暂无已保存记录</p>`;
       return;
@@ -140,10 +478,11 @@
     host.innerHTML = list
       .map((rec) => {
         const ok = rec.passed === true;
+        const stTag = rec.startupLabel ? ` · ${rec.startupLabel}` : "";
         return `<button type="button" class="agent-saved-item" data-saved-id="${esc(rec.id)}">
           <div>
             <div class="agent-saved-title">${esc(rec.title || rec.modeLabel || "编排记录")}</div>
-            <div class="agent-saved-meta">${esc(rec.elapsedText || "—")} · ${esc((rec.savedAt || rec.createdAt || "").slice(5, 16).replace("T", " "))}</div>
+            <div class="agent-saved-meta">${esc(rec.elapsedText || "—")}${esc(stTag)} · ${esc((rec.savedAt || rec.createdAt || "").slice(5, 16).replace("T", " "))}</div>
           </div>
           <span class="agent-badge ${ok ? "ok" : "err"}">${ok ? "达标" : "拦截"}</span>
         </button>`;
@@ -151,60 +490,60 @@
       .join("");
   }
 
-  function updateHeaderPills() {
-    if (!backend) return;
-    const modelPill = $("#agent-model-pill");
-    modelPill.innerHTML = `<span class="agent-dot ${backend.configured ? "ok" : "err"}"></span>${backend.configured ? "DeepSeek 就绪" : "未配置密钥"}`;
-    const busy = Boolean(backend.clusterBusy || (currentJob && currentJob.status === "running" && currentJob.mode === "live"));
-    const clusterPill = $("#agent-cluster-pill");
-    clusterPill.innerHTML = `<span class="agent-dot ${busy ? "busy" : "ok"}"></span>${busy ? "集群占用中" : "集群空闲"}`;
-    $("#agent-run-btn").disabled = Boolean(currentJob && currentJob.status === "running");
-  }
-
   function syncJobToUI(job, isLivePoll = false) {
     currentJob = job;
+    if (job) upsertTurn(job);
+    const elBadge = $("#agent-startup-badge");
+    const elElapsed = $("#agent-elapsed");
+
     if (!job) {
-      topo.phase = "idle";
-      topo.targetLoad = 0;
-      $("#agent-elapsed").textContent = "总耗时：—";
-      $("#agent-topo-phase").textContent = "集群空闲";
+      if (elBadge) elBadge.hidden = true;
+      if (elElapsed) {
+        elElapsed.textContent = "编排合计：—";
+        elElapsed.classList.remove("locked");
+      }
+      renderChatStream();
+      renderCompareBar();
+      renderCallFlow(null);
       renderStages(defaultStages());
       updateHeaderPills();
       return;
     }
 
-    topo.phase = job.phase || "idle";
-    topo.targetLoad = Number(job.topoLoad || 0);
-    topo.dualFlow = Boolean(job.dualFlow);
-    topo.metrics = job.topoMetrics || {};
-
-    const phaseText = {
-      idle: "集群空闲",
-      perceive: "现场感知中",
-      plan: "规划与校验中",
-      execute: "配置下发中",
-      measure: "业务实测中",
-      recover: "撤场恢复中",
-      blocked: "安全校验拦截",
-    };
-    $("#agent-topo-phase").textContent = phaseText[topo.phase] || "集群空闲";
-    if (job.status === "running" && job.createdAt) {
-      const sec = Math.max(0, (Date.now() - Date.parse(job.createdAt)) / 1000);
-      $("#agent-elapsed").textContent = `已用时：${sec.toFixed(1)} s`;
-    } else {
-      $("#agent-elapsed").textContent = `总耗时：${job.elapsedText || "—"}`;
+    if (elBadge) {
+      elBadge.hidden = false;
+      elBadge.className = startupBadgeClass(job.startupMode);
+      elBadge.textContent = job.startupLabel || job.modeLabel || "编排";
     }
 
-    // 自动展开失败或刚完成的关键阶段
+    if (elElapsed) {
+      if (job.orchestrationLocked && job.orchestrationText) {
+        elElapsed.textContent = `编排合计：${job.orchestrationText}`;
+        elElapsed.classList.toggle("locked", job.passed !== false);
+      } else if (job.status === "running" && job.createdAt) {
+        const sec = Math.max(0, (Date.now() - Date.parse(job.createdAt)) / 1000);
+        elElapsed.textContent = `编排计时中：${sec.toFixed(1)} s`;
+        elElapsed.classList.remove("locked");
+      } else {
+        elElapsed.textContent = `编排合计：${job.orchestrationText || job.elapsedText || "—"}`;
+        elElapsed.classList.remove("locked");
+      }
+    }
+
     (job.stages || []).forEach((st) => {
       if (st.status === "fail") openStages.add(st.id);
     });
+
+    renderChatStream();
+    renderCompareBar();
+    renderCallFlow(job);
     renderStages(job.stages);
     updateHeaderPills();
 
     if (isLivePoll && job.status !== "running" && modalShownForJobId !== job.id) {
       modalShownForJobId = job.id;
       openFinishDialog(job);
+      refreshK8s();
     }
   }
 
@@ -213,15 +552,30 @@
     if (!dlg) return;
     const ok = job.passed === true;
     const badge = $("#agent-modal-badge");
-    badge.textContent = ok ? "已通过" : job.status === "blocked" ? "已拦截" : "执行异常";
+    badge.textContent = ok ? (job.startupLabel || "已通过") : job.status === "blocked" ? "已拦截" : "执行异常";
     badge.className = `agent-badge ${ok ? "ok" : "err"}`;
     $("#agent-modal-title").textContent = ok
-      ? `编排已完成（${job.modeLabel}）`
+      ? `编排与核验完成（${job.orchestrationText || job.elapsedText}）`
       : job.status === "blocked"
-        ? "方案未通过校验"
+        ? "方案未通过安全校验"
         : "编排执行中断";
-    const lines = job.summaryLines && job.summaryLines.length ? job.summaryLines : [job.error || "可导出完整 JSON 报告查看细节。"];
-    $("#agent-modal-summary").innerHTML = lines.map((l) => `<div>• ${esc(l)}</div>`).join("");
+
+    const stageLines = (job.stages || [])
+      .filter((s) => s.elapsedMs != null)
+      .map((s) => `${s.title}：${fmtMs(s.elapsedMs)}`);
+    const lines = [
+      ...(job.summaryLines || []),
+      ...(stageLines.length ? [`六段明细：${stageLines.join(" ｜ ")}`] : []),
+    ];
+    $("#agent-modal-summary").innerHTML = (lines.length ? lines : [job.error || "可导出完整 JSON 报告查看细节。"])
+      .map((l) => `<div>• ${esc(l)}</div>`)
+      .join("");
+
+    const lcBox = $("#agent-modal-lifecycle");
+    if (lcBox) {
+      lcBox.hidden = !(job.mode === "live" && job.retentionState === "pending_choice");
+    }
+
     $("#agent-modal-save").disabled = Boolean(job.saved);
     $("#agent-modal-save").textContent = job.saved ? "已保存" : "保存记录";
     if (!dlg.open) dlg.showModal();
@@ -230,11 +584,20 @@
   async function refreshState() {
     try {
       backend = await api("/api/agent/state");
+      if (Array.isArray(backend.turns) && backend.turns.length) {
+        sessionTurns = backend.turns;
+      }
       renderSavedList(backend.saved);
-      if (backend.activeJob) {
+      if (backend.activeJob && backend.activeJob.status === "running") {
         syncJobToUI(backend.activeJob, false);
         startPolling(backend.activeJob.id);
+      } else if (sessionTurns.length && !currentJob) {
+        syncJobToUI(sessionTurns[sessionTurns.length - 1], false);
+      } else if (backend.activeJob && !currentJob) {
+        syncJobToUI(backend.activeJob, false);
       } else {
+        renderChatStream();
+        renderCompareBar();
         updateHeaderPills();
       }
     } catch (err) {
@@ -244,32 +607,12 @@
 
   async function refreshK8s() {
     try {
-      const st = await api("/api/agent/k8s");
-      applyK8sStatus(st);
-      showK8sNote(st.available ? "" : `容器状态未知：${st.reason || "集群不可达"}`);
-    } catch (err) {
-      applyK8sStatus({ available: false });
-      showK8sNote(`容器状态未知：${err.message}`);
+      k8sState = await api("/api/agent/k8s");
+      updateHeaderPills();
+    } catch (_err) {
+      k8sState = { available: false };
+      updateHeaderPills();
     }
-  }
-
-  function applyK8sStatus(st) {
-    topo.k8sAvailable = st.available === true;
-    topo.videoActive = topo.k8sAvailable ? Boolean(st.videoActive) : null;
-    topo.videoNode = st.videoNode || "ran-test";
-    topo.cpuReservedM = st.cpuReservedM ?? null;
-    topo.cpuSavedPct = st.cpuSavedPct ?? null;
-    topo.functions = st.functions || {};
-    updateUtilLabel();
-    if (topo.selectedKey) showNodePopup(topo.selectedKey);
-  }
-
-  function updateUtilLabel() {
-    const nodeText = topo.videoNode === "lhm-virtual-machine" ? "VM1" : "VM3";
-    const video = topo.functions.video_process;
-    $("#agent-topo-util").textContent = topo.k8sAvailable
-      ? `功能 CPU 预留 ${topo.cpuReservedM}m · 节省 ${topo.cpuSavedPct}% · 边缘视频处理：${topo.videoActive ? `${nodeText}（${video?.ready ? "运行中" : "未就绪"}）` : "休眠"}`
-      : "容器状态未知 · 资源预留未知";
   }
 
   function stopPolling() {
@@ -287,11 +630,18 @@
   function startPolling(jobId) {
     stopPolling();
     tickTimer = setInterval(() => {
-      if (currentJob && currentJob.id === jobId && currentJob.status === "running" && currentJob.createdAt) {
+      if (
+        currentJob &&
+        currentJob.id === jobId &&
+        currentJob.status === "running" &&
+        !currentJob.orchestrationLocked &&
+        currentJob.createdAt
+      ) {
         const sec = Math.max(0, (Date.now() - Date.parse(currentJob.createdAt)) / 1000);
-        $("#agent-elapsed").textContent = `已用时：${sec.toFixed(1)} s`;
+        const el = $("#agent-elapsed");
+        if (el) el.textContent = `编排计时中：${sec.toFixed(1)} s`;
       }
-    }, 300);
+    }, 250);
 
     async function pollOnce() {
       try {
@@ -303,7 +653,7 @@
           refreshState();
           return;
         }
-        pollTimer = setTimeout(pollOnce, 1000);
+        pollTimer = setTimeout(pollOnce, 900);
       } catch (err) {
         pollFailCount += 1;
         if (pollFailCount >= 12) {
@@ -312,407 +662,49 @@
           $("#agent-run-btn").disabled = false;
           return;
         }
-        pollTimer = setTimeout(pollOnce, 1500);
+        pollTimer = setTimeout(pollOnce, 1400);
       }
     }
-    pollTimer = setTimeout(pollOnce, 800);
+    pollTimer = setTimeout(pollOnce, 700);
   }
 
-  // ========= 圆形几何拓扑 Canvas（基础网元蓝 + 网络功能青绿） =========
-  const canvas = $("#agent-topo-canvas");
-  const ctx = canvas ? canvas.getContext("2d") : null;
-
-  function drawOrb(x, y, r, color, label, sub, dashed = false, alpha = 1) {
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fillStyle = "#ffffff";
-    ctx.fill();
-    if (dashed) ctx.setLineDash([4, 3]);
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = color;
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = "#1d2d46";
-    ctx.font = '600 11px "Segoe UI", "Microsoft YaHei", sans-serif';
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(label, x, sub ? y - 5 : y);
-    if (sub) {
-      ctx.fillStyle = color;
-      ctx.font = '500 9.5px "Segoe UI", "Microsoft YaHei", sans-serif';
-      ctx.fillText(sub, x, y + 7);
+  async function handleLifecycle(action, jobId) {
+    showAlert("");
+    if (action === "reset") {
+      showK8sNote("正在执行有序撤场归零（逆序撤回 UPF 策略并将动态功能容器缩回 0 副本休眠态）…");
     }
-    ctx.restore();
-  }
-
-  function drawCurve(ax, ay, bx, by, bend, color, width, dashed = false) {
-    const mx = (ax + bx) / 2;
-    const my = (ay + by) / 2 + bend;
-    ctx.save();
-    ctx.beginPath();
-    if (dashed) ctx.setLineDash([5, 5]);
-    ctx.moveTo(ax, ay);
-    ctx.quadraticCurveTo(mx, my, bx, by);
-    ctx.strokeStyle = color;
-    ctx.lineWidth = width;
-    ctx.stroke();
-    ctx.restore();
-    return { mx, my };
-  }
-
-  function drawPacket(ax, ay, bx, by, bend, frac, color) {
-    const mx = (ax + bx) / 2;
-    const my = (ay + by) / 2 + bend;
-    for (let k = 0; k < 4; k++) {
-      const t = frac - k * 0.03;
-      if (t < 0 || t > 1) continue;
-      const u = 1 - t;
-      const px = u * u * ax + 2 * u * t * mx + t * t * bx;
-      const py = u * u * ay + 2 * u * t * my + t * t * by;
-      ctx.save();
-      ctx.globalAlpha = 1 - k * 0.24;
-      ctx.beginPath();
-      ctx.arc(px, py, 4.2 - k * 0.7, 0, Math.PI * 2);
-      ctx.fillStyle = color;
-      ctx.fill();
-      ctx.restore();
-    }
-  }
-
-  function drawLinkPill(x, y, text, color) {
-    ctx.save();
-    ctx.font = '600 10px ui-monospace, SFMono-Regular, Consolas, monospace';
-    const w = ctx.measureText(text).width + 12;
-    const h = 18;
-    ctx.beginPath();
-    ctx.roundRect(x - w / 2, y - h / 2, w, h, 9);
-    ctx.fillStyle = "rgba(255, 255, 255, 0.94)";
-    ctx.fill();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-    ctx.fillStyle = color;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(text, x, y + 0.5);
-    ctx.restore();
-  }
-
-  function podReady(comp) {
-    const pods = window.data?.pods;
-    if (!Array.isArray(pods) || !pods.length) return true;
-    const matched = pods.filter((p) => p.component === comp);
-    return !matched.length || matched.every((p) => p.ready);
-  }
-
-  function nodeReady(name) {
-    const nodes = window.data?.nodes;
-    if (!Array.isArray(nodes) || !nodes.length) return true;
-    const n = nodes.find((item) => item.name === name);
-    return !n || n.ready;
-  }
-
-  function fnReady(key) {
-    const fn = topo.functions?.[key];
-    if (!fn) return false;
-    return Boolean(fn.ready);
-  }
-
-  function showNodePopup(key) {
-    const pop = $("#agent-node-pop");
-    if (!pop) return;
-    if (!key) {
-      topo.selectedKey = null;
-      pop.hidden = true;
-      return;
-    }
-    topo.selectedKey = key;
-    const pods = Array.isArray(window.data?.pods) ? window.data.pods : [];
-    const byComp = (c) => pods.find((p) => p.component === c);
-    const fn = (k) => topo.functions?.[k];
-    const infoMap = {
-      "5gc": () => {
-        const cps = pods.filter((p) => ["AMF", "SMF", "PCF", "NRF", "AUSF"].includes(p.component));
-        const ok = cps.filter((p) => p.ready).length;
-        return {
-          title: "5GC 控制面",
-          rows: [
-            "类别：基础网元",
-            "节点：VM1 核心节点",
-            `状态：${cps.length ? `${ok}/${cps.length} 核心网元就绪` : "就绪"}`,
-          ],
-        };
-      },
-      upf: () => {
-        const p = byComp("UPF");
-        return {
-          title: "UPF 用户面",
-          rows: [
-            "类别：基础网元（原生 QoS 底座）",
-            "节点：VM2 用户面节点",
-            `状态：${p ? (p.ready ? "就绪" : "异常") : "就绪"} · 共享下行 10.0 Mbps`,
-            `当前负载：${(topo.upfLoad * 10).toFixed(1)} / 10.0 Mbps`,
-          ],
-        };
-      },
-      gnb: () => {
-        const p = byComp("gNB");
-        return {
-          title: "gNB 无线接入",
-          rows: ["类别：基础网元", "节点：VM3 边缘节点", `状态：${p ? (p.ready ? "就绪" : "异常") : "就绪"}`],
-        };
-      },
-      ue1: () => {
-        const p = byComp("UE1");
-        const ip = p?.telemetry?.interfaces?.[0]?.addresses?.[0] || "10.60.0.x";
-        const rate = topo.metrics?.ue1Mbps != null ? `${topo.metrics.ue1Mbps.toFixed(2)} Mbps` : "暂无实测";
-        return {
-          title: "UE1 终端",
-          rows: ["类别：基础网元", "节点：VM3 边缘节点", `隧道地址：${ip}`, `最近下行实测：${rate}`],
-        };
-      },
-      ue2: () => {
-        const p = byComp("UE2");
-        const ip = p?.telemetry?.interfaces?.[0]?.addresses?.[0] || "10.60.0.x";
-        const rate = topo.metrics?.ue2Mbps != null ? `${topo.metrics.ue2Mbps.toFixed(2)} Mbps` : "暂无实测";
-        return {
-          title: "UE2 终端",
-          rows: ["类别：基础网元", "节点：VM3 边缘节点", `隧道地址：${ip}`, `最近下行实测：${rate}`],
-        };
-      },
-      identify: () => {
-        const f = fn("identify");
-        return {
-          title: "流量识别",
-          rows: [
-            "类别：网络功能（容器化）",
-            `节点：${f?.nodeName ? (f.nodeName === "ran-test" ? "VM3 边缘节点" : "VM1 核心节点") : "未知／未分配"}`,
-            `状态：${f ? `${f.readyReplicas}/${f.desiredReplicas} ${f.ready ? "运行中" : "未就绪"}` : "未知"}`,
-            `配额：${f ? `${f.cpuRequestM}m CPU / ${f.memRequestMi}Mi` : "未知"}`,
-          ],
-        };
-      },
-      steer: () => {
-        const f = fn("steer");
-        return {
-          title: "业务引导",
-          rows: [
-            "类别：网络功能（容器化）",
-            `节点：${f?.nodeName ? (f.nodeName === "ran-test" ? "VM3 边缘节点" : "VM1 核心节点") : "未知／未分配"}`,
-            `状态：${f ? `${f.readyReplicas}/${f.desiredReplicas} ${f.ready ? "运行中" : "未就绪"}` : "未知"}`,
-            `配额：${f ? `${f.cpuRequestM}m CPU / ${f.memRequestMi}Mi` : "未知"}`,
-          ],
-        };
-      },
-      assure: () => ({
-        title: "原生保障",
-        rows: ["类别：网络功能（控制面常驻）", "节点：VM1 核心节点", "控制路径：PCF → SMF → PFCP → UPF"],
-      }),
-      video: () => {
-        const f = fn("video_process");
-        const nodeText = topo.videoNode === "lhm-virtual-machine" ? "VM1 核心节点" : "VM3 边缘节点";
-        return {
-          title: "边缘视频处理",
-          rows: [
-            "类别：网络功能（支持休眠与迁移）",
-            `当前节点：${!topo.k8sAvailable ? "未知" : topo.videoActive ? (f?.nodeName ? nodeText : "未分配") : "已休眠释放"}`,
-            `状态：${f ? `${f.readyReplicas}/${f.desiredReplicas} ${f.ready ? "运行中" : f.desiredReplicas > 0 ? "未就绪" : "休眠"}` : "未知"}`,
-            `配额：${f ? `${f.cpuRequestM}m CPU / ${f.memRequestMi}Mi` : "未知"}`,
-          ],
-        };
-      },
-    };
-    const dataObj = (infoMap[key] || (() => ({ title: key, rows: [] })))();
-    pop.innerHTML = `<div class="agent-node-pop-head"><strong>${esc(dataObj.title)}</strong><button type="button" class="agent-node-pop-close" aria-label="关闭">×</button></div><div class="agent-node-pop-rows">${dataObj.rows.map((r) => `<div>${esc(r)}</div>`).join("")}</div>`;
-    pop.hidden = false;
-  }
-
-  function renderTopoFrame() {
-    if (ctx && canvas && canvas.offsetParent !== null) {
-      const dpr = window.devicePixelRatio || 1;
-      const rect = canvas.getBoundingClientRect();
-      if (rect.width > 10 && rect.height > 10) {
-        if (canvas.width !== Math.round(rect.width * dpr) || canvas.height !== Math.round(rect.height * dpr)) {
-          canvas.width = Math.round(rect.width * dpr);
-          canvas.height = Math.round(rect.height * dpr);
-        }
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        const w = rect.width;
-        const h = rect.height;
-        ctx.clearRect(0, 0, w, h);
-
-        topo.t += 0.018;
-        topo.videoAlpha += ((topo.videoActive ? 1 : 0.38) - topo.videoAlpha) * 0.14;
-        topo.upfLoad += (topo.targetLoad - topo.upfLoad) * 0.08;
-        topo.hits = [];
-
-        const cy = h * 0.48;
-        const vm1 = { x: w * 0.20, y: cy, r: Math.min(w * 0.145, 94), name: "lhm-virtual-machine" };
-        const vm2 = { x: w * 0.50, y: cy, r: Math.min(w * 0.112, 72), name: "worker-upf" };
-        const vm3 = { x: w * 0.80, y: cy, r: Math.min(w * 0.145, 94), name: "ran-test" };
-
-        drawCurve(vm1.x + vm1.r, vm1.y, vm2.x - vm2.r, vm2.y, 0, "#d4dce8", 1.8, false);
-        drawCurve(vm2.x + vm2.r, vm2.y, vm3.x - vm3.r, vm3.y, 0, "#d4dce8", 1.8, false);
-        ctx.fillStyle = "#7b8799";
-        ctx.font = "500 10px monospace";
-        ctx.textAlign = "center";
-        ctx.fillText("N4 / N6", (vm1.x + vm1.r + vm2.x - vm2.r) / 2, cy - 10);
-        ctx.fillText("N3", (vm2.x + vm2.r + vm3.x - vm3.r) / 2, cy - 10);
-
-        [
-          { n: vm1, title: "VM1 核心节点" },
-          { n: vm2, title: "VM2 用户面节点" },
-          { n: vm3, title: "VM3 边缘节点" },
-        ].forEach(({ n, title }) => {
-          const ok = nodeReady(n.name);
-          if (topo.phase === "perceive") {
-            const p = (topo.t * 0.9) % 1;
-            ctx.save();
-            ctx.beginPath();
-            ctx.arc(n.x, n.y, n.r + p * 22, 0, Math.PI * 2);
-            ctx.strokeStyle = NF_COL;
-            ctx.globalAlpha = (1 - p) * 0.55;
-            ctx.lineWidth = 2;
-            ctx.stroke();
-            ctx.restore();
-          }
-          ctx.save();
-          ctx.beginPath();
-          ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
-          ctx.fillStyle = ok ? "rgba(255, 255, 255, 0.55)" : "rgba(219, 93, 100, 0.08)";
-          ctx.fill();
-          ctx.setLineDash([5, 5]);
-          ctx.lineWidth = 1.4;
-          ctx.strokeStyle = ok ? "#cbd5e1" : ERR_COL;
-          ctx.stroke();
-          ctx.restore();
-
-          ctx.fillStyle = ok ? "#1d2d46" : ERR_COL;
-          ctx.font = '600 11.5px "Segoe UI", "Microsoft YaHei", sans-serif';
-          ctx.textAlign = "center";
-          ctx.fillText(ok ? title : `${title}（异常）`, n.x, n.y - n.r - 11);
-        });
-
-        const addOrb = (key, x, y, r, color, label, sub, dashed = false, alpha = 1) => {
-          topo.hits.push({ key, x, y, r });
-          drawOrb(x, y, r, color, label, sub, dashed, alpha);
-        };
-
-        const p5gc = { x: vm1.x - vm1.r * 0.38, y: vm1.y - vm1.r * 0.34 };
-        const pId = { x: vm1.x + vm1.r * 0.38, y: vm1.y - vm1.r * 0.34 };
-        const pStr = { x: vm1.x + vm1.r * 0.38, y: vm1.y + vm1.r * 0.36 };
-        const pAsr = { x: vm1.x - vm1.r * 0.38, y: vm1.y + vm1.r * 0.36 };
-        const cpOk = podReady("AMF") && podReady("SMF") && podReady("PCF");
-        addOrb("5gc", p5gc.x, p5gc.y, 24, cpOk ? BASE_COL : ERR_COL, "5GC", cpOk ? "控制面" : "异常");
-        addOrb("identify", pId.x, pId.y, 22, fnReady("identify") ? NF_COL : ERR_COL, "流量识别", "");
-        addOrb("steer", pStr.x, pStr.y, 22, fnReady("steer") ? NF_COL : ERR_COL, "业务引导", "");
-        addOrb("assure", pAsr.x, pAsr.y, 22, NF_COL, "原生保障", "");
-
-        const upfR = 34;
-        const blocked = topo.phase === "blocked";
-        const upfOk = podReady("UPF");
-        addOrb("upf", vm2.x, vm2.y, upfR, blocked || !upfOk ? ERR_COL : BASE_COL, "UPF", `${(topo.upfLoad * 10).toFixed(1)}/10M`);
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(vm2.x, vm2.y, upfR + 8, 0, Math.PI * 2);
-        ctx.strokeStyle = "#dfe6ef";
-        ctx.lineWidth = 4;
-        ctx.stroke();
-        if (topo.upfLoad > 0.01 || blocked) {
-          const pct = blocked ? 1 : Math.min(1, topo.upfLoad);
-          ctx.beginPath();
-          ctx.arc(vm2.x, vm2.y, upfR + 8, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * pct);
-          ctx.strokeStyle = blocked ? ERR_COL : NF_COL;
-          ctx.lineWidth = 4;
-          ctx.lineCap = "round";
-          ctx.stroke();
-        }
-        ctx.restore();
-
-        const pGnb = { x: vm3.x + vm3.r * 0.38, y: vm3.y - vm3.r * 0.34 };
-        const pUe1 = { x: vm3.x + vm3.r * 0.38, y: vm3.y + vm3.r * 0.36 };
-        const pUe2 = { x: vm3.x - vm3.r * 0.25, y: vm3.y + vm3.r * 0.46 };
-        addOrb("gnb", pGnb.x, pGnb.y, 21, podReady("gNB") ? BASE_COL : ERR_COL, "gNB", "");
-        addOrb("ue1", pUe1.x, pUe1.y, 19, podReady("UE1") ? BASE_COL : ERR_COL, "UE1", "");
-        addOrb("ue2", pUe2.x, pUe2.y, 19, podReady("UE2") ? BASE_COL : ERR_COL, "UE2", "");
-
-        const vx = topo.videoNode === "lhm-virtual-machine" ? vm1.x : vm3.x - vm3.r * 0.36;
-        const vy = topo.videoNode === "lhm-virtual-machine" ? vm1.y : vm3.y - vm3.r * 0.26;
-        addOrb(
-          "video",
-          vx,
-          vy,
-          25,
-          topo.videoActive ? NF_COL : "#94a3b8",
-          "边缘视频",
-          !topo.k8sAvailable ? "未知" : topo.videoActive ? (topo.functions.video_process?.ready ? "运行中" : "未就绪") : "休眠",
-          !topo.videoActive,
-          topo.videoAlpha,
-        );
-
-        const showFlow = topo.phase === "execute" || topo.phase === "measure";
-        const hasUe1Rate = topo.metrics?.ue1Mbps != null;
-        const hasUe2Rate = topo.metrics?.ue2Mbps != null;
-
-        if (showFlow || hasUe1Rate) {
-          drawCurve(pStr.x, pStr.y, vm2.x, vm2.y, -44, NF_COL, 1.8, true);
-          drawCurve(vm2.x, vm2.y, vx, vy, -44, NF_COL, 1.8, true);
-          if (showFlow) {
-            const f1 = (topo.t * 0.72) % 1;
-            const f2 = (topo.t * 0.72 + 0.5) % 1;
-            drawPacket(pStr.x, pStr.y, vm2.x, vm2.y, -44, f1, NF_COL);
-            drawPacket(vm2.x, vm2.y, vx, vy, -44, f2, NF_COL);
-          }
-          if (hasUe1Rate) {
-            drawLinkPill((vm2.x + vx) / 2, (vm2.y + vy) / 2 - 28, `UE1 ${topo.metrics.ue1Mbps.toFixed(2)} Mbps`, NF_COL);
-          }
-        }
-        if ((showFlow && topo.dualFlow) || hasUe2Rate) {
-          drawCurve(p5gc.x, p5gc.y, vm2.x, vm2.y, 46, BASE_COL, 1.8, true);
-          drawCurve(vm2.x, vm2.y, pUe2.x, pUe2.y, 46, BASE_COL, 1.8, true);
-          if (showFlow) {
-            const f1 = (topo.t * 0.72) % 1;
-            const f2 = (topo.t * 0.72 + 0.5) % 1;
-            drawPacket(p5gc.x, p5gc.y, vm2.x, vm2.y, 46, f2, BASE_COL);
-            drawPacket(vm2.x, vm2.y, pUe2.x, pUe2.y, 46, f1, BASE_COL);
-          }
-          if (hasUe2Rate) {
-            drawLinkPill((vm2.x + pUe2.x) / 2, (vm2.y + pUe2.y) / 2 + 26, `UE2 ${topo.metrics.ue2Mbps.toFixed(2)} Mbps`, BASE_COL);
-          }
-        }
+    const dlg = $("#agent-finish-dialog");
+    if (dlg?.open) dlg.close();
+    try {
+      const res = await api("/api/agent/lifecycle", { action, ...(jobId ? { jobId } : {}) }, "POST");
+      if (res.resident && backend) backend.resident = res.resident;
+      if (res.k8s) k8sState = res.k8s;
+      if (res.job) {
+        upsertTurn(res.job);
+        if (currentJob && currentJob.id === res.job.id) currentJob = res.job;
       }
+      if (action === "clear_session") {
+        sessionTurns = [];
+        syncJobToUI(null, false);
+      } else {
+        await refreshState();
+        await refreshK8s();
+        if (currentJob) syncJobToUI(sessionTurns.find((t) => t.id === currentJob.id) || currentJob, false);
+      }
+      showK8sNote(res.message || "运行态操作已完成");
+    } catch (err) {
+      showK8sNote("");
+      showAlert(err.message);
     }
-    requestAnimationFrame(renderTopoFrame);
   }
-
-  canvas?.addEventListener("mousemove", (e) => {
-    const rect = canvas.getBoundingClientRect();
-    const mx = e.clientX - rect.left;
-    const my = e.clientY - rect.top;
-    const hit = topo.hits.find((h) => Math.hypot(mx - h.x, my - h.y) <= h.r + 3);
-    canvas.style.cursor = hit ? "pointer" : "default";
-  });
-
-  canvas?.addEventListener("click", (e) => {
-    const rect = canvas.getBoundingClientRect();
-    const mx = e.clientX - rect.left;
-    const my = e.clientY - rect.top;
-    const hit = topo.hits.find((h) => Math.hypot(mx - h.x, my - h.y) <= h.r + 3);
-    showNodePopup(hit ? hit.key : null);
-  });
-
-  $("#agent-node-pop")?.addEventListener("click", (e) => {
-    if (e.target.closest(".agent-node-pop-close")) showNodePopup(null);
-  });
 
   // ========= 事件绑定 =========
   $$("[data-agent-mode]").forEach((btn) => {
     btn.addEventListener("click", () => {
       currentMode = btn.dataset.agentMode;
       $$("[data-agent-mode]").forEach((b) => b.classList.toggle("active", b === btn));
-      $("#agent-live-opts").hidden = currentMode !== "live";
+      const opts = $("#agent-live-opts");
+      if (opts) opts.hidden = currentMode !== "live";
     });
   });
 
@@ -729,6 +721,11 @@
       $("#agent-input").value = PRESETS[btn.dataset.agentPreset] || "";
       showAlert("");
     });
+  });
+
+  $("#agent-opt-video")?.addEventListener("change", (e) => {
+    const box = $("#agent-video-src-box");
+    if (box) box.hidden = !e.target.checked;
   });
 
   $$('input[name="agent-video-src"]').forEach((radio) => {
@@ -763,6 +760,13 @@
     }
   });
 
+  $("#agent-callflow")?.addEventListener("click", (e) => {
+    const row = e.target.closest("[data-cf-step]");
+    if (!row) return;
+    selectedStepId = row.dataset.cfStep;
+    renderCallFlow(currentJob);
+  });
+
   $("#agent-stages")?.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-stage-toggle]");
     if (!btn) return;
@@ -776,8 +780,39 @@
   $("#agent-toggle-all")?.addEventListener("click", () => {
     allOpen = !allOpen;
     openStages.clear();
-    if (allOpen) ["perceive", "plan", "execute", "measure", "recover"].forEach((id) => openStages.add(id));
+    if (allOpen) ["decision", "validate", "dispatch", "container", "policy", "effective"].forEach((id) => openStages.add(id));
     renderStages(currentJob?.stages);
+  });
+
+  $("#agent-chat-stream")?.addEventListener("click", async (e) => {
+    const lcBtn = e.target.closest("[data-turn-lifecycle]");
+    if (lcBtn) {
+      e.stopPropagation();
+      await handleLifecycle(lcBtn.dataset.turnLifecycle, lcBtn.dataset.jobId);
+      return;
+    }
+    const expBtn = e.target.closest("[data-turn-export]");
+    if (expBtn) {
+      e.stopPropagation();
+      window.location.href = `/api/agent/jobs/${expBtn.dataset.turnExport}/report`;
+      return;
+    }
+    const saveBtn = e.target.closest("[data-turn-save]");
+    if (saveBtn) {
+      e.stopPropagation();
+      try {
+        await api(`/api/agent/jobs/${saveBtn.dataset.turnSave}/save`, {}, "POST");
+        await refreshState();
+      } catch (err) {
+        showAlert(err.message);
+      }
+      return;
+    }
+    const card = e.target.closest("[data-select-turn]");
+    if (card) {
+      const found = sessionTurns.find((t) => t.id === card.dataset.selectTurn);
+      if (found) syncJobToUI(found, false);
+    }
   });
 
   $("#agent-saved-list")?.addEventListener("click", async (e) => {
@@ -786,7 +821,7 @@
     try {
       const job = await api(`/api/agent/jobs/${btn.dataset.savedId}`);
       openStages.clear();
-      openStages.add("plan");
+      openStages.add("decision");
       syncJobToUI(job, false);
     } catch (err) {
       showAlert(err.message);
@@ -795,12 +830,13 @@
 
   $("#agent-run-btn")?.addEventListener("click", async () => {
     showAlert("");
+    showK8sNote("");
     const lines = $("#agent-input")
       .value.split(/\n+/)
       .map((s) => s.trim())
       .filter(Boolean);
     if (!lines.length) {
-      showAlert("请输入至少一条业务需求。");
+      showAlert("请输入至少一条量化业务需求。");
       return;
     }
     const videoSource = $('input[name="agent-video-src"]:checked')?.value || "builtin";
@@ -818,8 +854,7 @@
     };
     try {
       openStages.clear();
-      openStages.add("perceive");
-      openStages.add("plan");
+      selectedStepId = "cf-decision";
       modalShownForJobId = null;
       const job = await api("/api/agent/run", payload, "POST");
       syncJobToUI(job, false);
@@ -829,35 +864,27 @@
     }
   });
 
-  $("#agent-reset-btn")?.addEventListener("click", () => {
-    stopPolling();
-    showAlert("");
-    openStages.clear();
-    syncJobToUI(null, false);
-  });
+  $("#agent-reset-btn")?.addEventListener("click", () => handleLifecycle("clear_session"));
+  $("#agent-global-reset-btn")?.addEventListener("click", () => handleLifecycle("reset", currentJob?.id));
+  $("#agent-modal-retain")?.addEventListener("click", () => handleLifecycle("retain", currentJob?.id));
+  $("#agent-modal-reset")?.addEventListener("click", () => handleLifecycle("reset", currentJob?.id));
 
-  async function runK8sAction(action) {
+  $("#agent-k8s-toggle")?.addEventListener("click", async () => {
     showAlert("");
-    showK8sNote("正在操作集群容器，请稍候…");
+    showK8sNote("正在切换边缘视频容器状态，请稍候…");
     $("#agent-k8s-toggle").disabled = true;
-    $("#agent-k8s-migrate").disabled = true;
     try {
-      const res = await api("/api/agent/k8s/action", { action }, "POST");
-      if (res.k8s) {
-        applyK8sStatus(res.k8s);
-      }
+      const res = await api("/api/agent/k8s/action", { action: "toggle_video" }, "POST");
+      if (res.k8s) k8sState = res.k8s;
+      updateHeaderPills();
       showK8sNote(res.message || "操作已完成");
     } catch (err) {
       showK8sNote("");
       showAlert(err.message);
     } finally {
       $("#agent-k8s-toggle").disabled = false;
-      $("#agent-k8s-migrate").disabled = false;
     }
-  }
-
-  $("#agent-k8s-toggle")?.addEventListener("click", () => runK8sAction("toggle_video"));
-  $("#agent-k8s-migrate")?.addEventListener("click", () => runK8sAction("migrate_video"));
+  });
 
   $("#agent-modal-close")?.addEventListener("click", () => $("#agent-finish-dialog").close());
   $("#agent-modal-export")?.addEventListener("click", () => {
@@ -872,15 +899,15 @@
       $("#agent-modal-save").textContent = "已保存";
       $("#agent-modal-save").disabled = true;
       await refreshState();
-      $("#agent-finish-dialog").close();
     } catch (err) {
       showAlert(err.message);
     }
   });
 
   // 初始化
+  renderChatStream();
+  renderCallFlow(null);
   renderStages(defaultStages());
   refreshState();
   refreshK8s();
-  requestAnimationFrame(renderTopoFrame);
 })();

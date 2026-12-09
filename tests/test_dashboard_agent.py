@@ -72,8 +72,9 @@ class OrchestratorWebBackendTests(unittest.TestCase):
         done = self._wait_done(job['id'])
         self.assertEqual(done['status'], 'blocked')
         self.assertFalse(done['passed'])
-        stage2 = next(s for s in done['stages'] if s['id'] == 'plan')
-        stage3 = next(s for s in done['stages'] if s['id'] == 'execute')
+        self.assertEqual([s['id'] for s in done['stages']], ['decision', 'validate', 'dispatch', 'container', 'policy', 'effective'])
+        stage2 = next(s for s in done['stages'] if s['id'] == 'validate')
+        stage3 = next(s for s in done['stages'] if s['id'] == 'dispatch')
         self.assertEqual(stage2['status'], 'fail')
         self.assertEqual(stage3['status'], 'skip')
 
@@ -220,14 +221,95 @@ class OrchestratorWebBackendTests(unittest.TestCase):
         done = self._wait_done(job['id'])
         self.assertEqual(done['status'], 'failed')
         self.assertFalse(done['passed'])
-        stage_exec = next(s for s in done['stages'] if s['id'] == 'execute')
-        stage_rec = next(s for s in done['stages'] if s['id'] == 'recover')
-        self.assertEqual(stage_exec['status'], 'fail')
-        self.assertEqual(stage_rec['status'], 'fail')
+        stage_pol = next(s for s in done['stages'] if s['id'] == 'policy')
+        stage_eff = next(s for s in done['stages'] if s['id'] == 'effective')
+        self.assertEqual(stage_pol['status'], 'fail')
+        self.assertEqual(stage_eff['status'], 'fail')
         joined = '\n'.join(done['summaryLines'])
         self.assertIn('timed out', joined)
         self.assertIn('已跳过', joined)
-        self.assertIn('撤场告警', joined)
+
+    @patch('services.cnf_agent.orchestrator.web_backend.reset_live_environment')
+    @patch('services.cnf_agent.orchestrator.web_backend.run_live_agent_chain')
+    @patch('services.cnf_agent.orchestrator.web_backend.K8sRuntimeDriver', autospec=True)
+    def test_six_stage_timing_callflow_and_retain_vs_reset_lifecycle(self, k8s_factory, mock_live, mock_reset):
+        k8s_factory.return_value.list_function_status.return_value = self._function_statuses()
+        mock_live.return_value = {
+            'passed': True,
+            'startup_mode': 'cold_start',
+            'retained': True,
+            'dag_waves': [[{'function_id': 'traffic-identification', 'node': 'lhm-virtual-machine', 'service_id': 'svc-1'}]],
+            'k8s_lifecycle': [
+                {'kind': 'video_process', 'deployment': 'r3-video', 'action': 'scaled_up', 'target_node': 'ran-test', 'pod_ip': '10.42.2.88'}
+            ],
+            'orchestration_timing': {
+                'startup_mode': 'cold_start',
+                'stages_ms': {
+                    'orchestration_decision_ms': 1850.0,
+                    'pre_dispatch_validation_ms': 12.5,
+                    'dispatch_ms': 95.0,
+                    'image_or_reuse_ms': 5620.0,
+                    'policy_adjust_ms': 21400.0,
+                    'config_effective_ms': 2310.0,
+                },
+                'replan': {'triggered': False, 'rounds': 0, 'replan_ms': 0.0},
+                'orchestration_total_ms': 31287.5,
+                'excluded_post_verification_ms': {'iperf_ms': 8200.0, 'video_e2e_ms': 185000.0, 'cleanup_ms': 0.0},
+            },
+            'timings_ms': {
+                'orchestration_total_ms': 31287.5,
+                'total_with_cleanup_ms': 224487.5,
+            },
+            'live_execution': {
+                'ok': True,
+                'retained': True,
+                'baseline_restored': True,
+                'effective_classes': ['1:1', '1:2', '1:28', '1:29', '1:355', '1:fffe'],
+                'committed_kbps': 5000,
+                'headroom_kbps': 5000,
+                'resident_policies': [{'slot': 'ue1', 'service_id': 'agent-live-1-ue1', 'committed_mbps': 5.0, 'class_id': '1:355'}],
+                'steps': [{'slot': 'ue1', 'min_mbps': 5.0, 'max_mbps': None, 'policy_action': 'created', 'class_id': '1:355', 'verified_installed': True, 'apply_elapsed_ms': 21100.0}],
+                'measurements': [{'slot': 'ue1', 'conclusion': 'met', 'metrics': {'received_mbps': 9.12}}],
+                'errors': [],
+            },
+            'video_e2e': None,
+        }
+        job = self.backend.start_run({
+            'messages': ['为 UE1 开通边缘视频处理业务，下行保障 5 Mbps'],
+            'mode': 'live',
+            'provider': 'rule',
+            'measureSeconds': 8,
+        })
+        done = self._wait_done(job['id'])
+        self.assertTrue(done['passed'])
+        self.assertEqual(done['startupMode'], 'cold_start')
+        # 编排总耗时严格等于 T_start -> T_end 的 31287.5 ms，绝不包含 8200 ms 测速与 185000 ms 视频传输耗时
+        self.assertEqual(done['orchestrationMs'], 31287.5)
+        self.assertEqual(done['elapsedMs'], 31287.5)
+        self.assertEqual(done['retentionState'], 'pending_choice')
+        self.assertEqual(len(done['callFlow']['lanes']), 5)
+        self.assertEqual(len(done['callFlow']['steps']), 6)
+
+        # 选项 1：保留运行态
+        ret_res = self.backend.lifecycle_action({'action': 'retain', 'jobId': job['id']})
+        self.assertTrue(ret_res['ok'])
+        self.assertEqual(ret_res['job']['retentionState'], 'retained')
+        self.assertTrue(self.backend.state()['resident']['active'])
+        self.assertEqual(self.backend.state()['resident']['committedMbps'], 5.0)
+
+        # 选项 2：有序撤场归零
+        mock_reset.return_value = {
+            'ok': True,
+            'elapsed_ms': 18500.0,
+            'assure_reset': {'cleanup': [{'action': 'withdraw'}], 'baseline_restored': True},
+            'k8s_scaled_down': [{'deployment': 'r3-video'}, {'deployment': 'r3-steer'}, {'deployment': 'r3-identify'}],
+            'baseline_restored': True,
+        }
+        rst_res = self.backend.lifecycle_action({'action': 'reset', 'jobId': job['id']})
+        self.assertTrue(rst_res['ok'])
+        self.assertEqual(rst_res['job']['retentionState'], 'reset')
+        self.assertFalse(self.backend.state()['resident']['active'])
+        self.assertEqual(self.backend.state()['resident']['committedMbps'], 0.0)
 
 
 class AgentHttpTests(unittest.TestCase):

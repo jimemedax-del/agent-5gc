@@ -541,3 +541,135 @@ class K8sRuntimeDriver:
             'mem_limit_mi': total_mem_lim,
             'details': {k: s.to_dict() for k, s in statuses.items()},
         }
+
+    def submit_function_placements(self, placements: dict[str, str]) -> dict[str, dict[str, Any]]:
+        """阶段 ③ 下发：核对动态容器现状，仅向 K8s API 提交扩缩容/选点 PATCH 指令，不阻塞等待 Pod 启动。"""
+        before_map = self.list_function_status()
+        dispatched: dict[str, dict[str, Any]] = {}
+        for kind, target_node in placements.items():
+            if kind not in FUNCTION_DEPLOYMENTS:
+                continue
+            dep_name = FUNCTION_DEPLOYMENTS[kind]['deployment']
+            before = before_map[kind]
+            if before.ready and before.replicas_ready >= 1 and before.node_name == target_node:
+                dispatched[kind] = {
+                    'kind': kind,
+                    'deployment': dep_name,
+                    'action': 'reused',
+                    'previous_node': before.node_name,
+                    'target_node': target_node,
+                    'previous_replicas': before.replicas_desired,
+                    'pod_ip': before.pod_ip,
+                    'pod_name': before.pod_name,
+                    'patched': False,
+                }
+                continue
+            action = 'scaled_up' if before.replicas_desired == 0 else ('migrated' if before.node_name and before.node_name != target_node else 'scaled_up')
+            patch_body = {
+                'spec': {
+                    'replicas': 1,
+                    'template': {
+                        'spec': {
+                            'nodeSelector': {
+                                'kubernetes.io/hostname': target_node,
+                            },
+                        },
+                    },
+                },
+            }
+            self._apps.patch_namespaced_deployment(name=dep_name, namespace=self.namespace, body=patch_body)
+            dispatched[kind] = {
+                'kind': kind,
+                'deployment': dep_name,
+                'action': action,
+                'previous_node': before.node_name,
+                'target_node': target_node,
+                'previous_replicas': before.replicas_desired,
+                'pod_ip': None,
+                'pod_name': None,
+                'patched': True,
+            }
+        return dispatched
+
+    def await_function_placements(
+        self,
+        dispatched: dict[str, dict[str, Any]],
+        *,
+        timeout_s: float = 60.0,
+        poll_interval_s: float = 0.35,
+    ) -> list[LifecycleActionResult]:
+        """阶段 ④ 拉镜像或复用：等待已下发容器从 0 拉起至 Ready（冷启动），或确认既有实例可复用（热复用）。"""
+        if not dispatched:
+            return []
+        t0 = time.perf_counter()
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            cur_map = self.list_function_status()
+            all_ok = True
+            for kind, meta in dispatched.items():
+                cur = cur_map.get(kind)
+                if not (cur and cur.ready and cur.replicas_ready >= 1 and cur.node_name == meta['target_node']):
+                    all_ok = False
+                    break
+            if all_ok:
+                elapsed_s = round(time.perf_counter() - t0, 4)
+                return [
+                    LifecycleActionResult(
+                        kind=kind,
+                        deployment=meta['deployment'],
+                        action=meta['action'],
+                        previous_node=meta['previous_node'],
+                        target_node=meta['target_node'],
+                        previous_replicas=meta['previous_replicas'],
+                        target_replicas=1,
+                        pod_ip=cur_map[kind].pod_ip,
+                        ready=True,
+                        elapsed_s=elapsed_s,
+                    )
+                    for kind, meta in dispatched.items()
+                ]
+            time.sleep(poll_interval_s)
+        raise TimeoutError(f'Timed out waiting for K8s functions to become Ready: {list(dispatched)}')
+
+    def scale_all_functions(
+        self,
+        replicas: int = 0,
+        *,
+        timeout_s: float = 45.0,
+        poll_interval_s: float = 0.35,
+    ) -> list[LifecycleActionResult]:
+        """有序撤场归零：批量将 r3-functions 下动态容器缩容回 0 副本休眠态并等待旧 Pod 退出。"""
+        t0 = time.perf_counter()
+        before_map = self.list_function_status()
+        to_scale = [k for k, st in before_map.items() if st.replicas_desired != replicas or (replicas == 0 and st.pod_name is not None)]
+        for kind in reversed(to_scale):
+            dep_name = FUNCTION_DEPLOYMENTS[kind]['deployment']
+            self._apps.patch_namespaced_deployment(
+                name=dep_name,
+                namespace=self.namespace,
+                body={'spec': {'replicas': replicas}},
+            )
+        if not to_scale:
+            return []
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            cur_map = self.list_function_status()
+            if replicas == 0 and all(cur_map[k].replicas_desired == 0 and cur_map[k].pod_name is None for k in to_scale):
+                elapsed_s = round(time.perf_counter() - t0, 4)
+                return [
+                    LifecycleActionResult(
+                        kind=k,
+                        deployment=FUNCTION_DEPLOYMENTS[k]['deployment'],
+                        action='scaled_down',
+                        previous_node=before_map[k].node_name,
+                        target_node=None,
+                        previous_replicas=before_map[k].replicas_desired,
+                        target_replicas=0,
+                        pod_ip=None,
+                        ready=True,
+                        elapsed_s=elapsed_s,
+                    )
+                    for k in reversed(to_scale)
+                ]
+            time.sleep(poll_interval_s)
+        raise TimeoutError(f'Timed out scaling down functions: {to_scale}')

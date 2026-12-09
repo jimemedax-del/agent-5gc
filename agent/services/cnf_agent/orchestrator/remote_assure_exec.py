@@ -48,7 +48,9 @@ def run_remote(cfg: dict) -> dict:
 
     load = importlib.import_module(f'{package}.assure_instance').load
     PROFILE = importlib.import_module(f'{package}.assure_profile').PROFILE
-    numeric_targets = importlib.import_module(f'{package}.assure_targets').numeric_targets
+    assure_targets_mod = importlib.import_module(f'{package}.assure_targets')
+    numeric_targets = assure_targets_mod.numeric_targets
+    native_rates = assure_targets_mod.native_rates
     now = importlib.import_module(f'{common_package}.function_instance').now
 
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -62,19 +64,115 @@ def run_remote(cfg: dict) -> dict:
             headers={'Content-Type': 'application/json'},
         )
         try:
-            with opener.open(req, timeout=90) as resp:
+            with opener.open(req, timeout=120) as resp:
                 return json.loads(resp.read().decode('utf-8'))
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode('utf-8', errors='replace')
             raise RuntimeError(f'POST {path} -> HTTP {exc.code}: {detail}') from None
 
+    def get_url_json(url: str, timeout_s: float = 10.0) -> dict:
+        req = urllib.request.Request(url, method='GET')
+        with opener.open(req, timeout=timeout_s) as resp:
+            return json.loads(resp.read().decode('utf-8'))
+
     store, _descriptor, profile, engine = load(cfg['assure_state_dir'])
+    foundation_classes = sorted(c['class_id'] for c in store.get(engine.foundation_ref)['content']['classes'])
     rules = {kind: None for kind in ['compatibility', 'isolation', 'capacity', 'reclamation']}
     for ref in store.get(profile['capability_contract_ref'])['preconditions']:
         rules[store.get(ref)['kind']] = ref
 
     expiry = (datetime.now(timezone.utc) + timedelta(minutes=8)).isoformat()
     window = cfg['window']
+    exec_mode = cfg.get('exec_mode', 'apply')
+    errors: list[str] = []
+    cleanup_records: list[dict] = []
+
+    def withdraw_and_release(bref: str, sid: str, tag: str) -> None:
+        try:
+            try:
+                post_json('/state', {'binding_ref': bref, 'service_id': sid})
+            except Exception:
+                pass
+            head = engine.head(bref)
+            if head:
+                priv = store.get(head[1])['content']
+                wd = store.put({
+                    'version': 'r3-native-assure-withdraw-request-v1',
+                    'task_id': f"{cfg['operation_id']}-{tag}-wd-{sid}",
+                    'binding_ref': bref,
+                    'policy_ref': head[0],
+                    'service_id': sid,
+                    'backend_ref': engine.backend_ref,
+                    'generation_ref': engine.generation_ref,
+                    'owner_ref': priv['owner_ref'],
+                    'window': window,
+                    'rule_refs': rules,
+                })
+                res = post_json('/withdraw', wd)
+                cleanup_records.append({'action': 'withdraw', 'service_id': sid, 'status': res.get('status') or res.get('state'), 'ref': res.get('ref')})
+        except Exception as exc:
+            errors.append(f'withdraw_error({sid}): {exc}')
+        try:
+            rel = post_json('/release-binding', {'binding_ref': bref, 'service_id': sid, 'window': window})
+            cleanup_records.append({'action': 'release_binding', 'service_id': sid, 'result': rel})
+        except Exception as exc:
+            errors.append(f'release_binding_error({sid}): {exc}')
+
+    def list_resident_policies() -> list[dict]:
+        rows_out: list[dict] = []
+        with sqlite3.connect(Path(cfg['assure_state_dir']) / 'records.sqlite') as db:
+            rows = db.execute(
+                "SELECT b.service_id, b.binding_ref, h.public_ref, h.private_ref "
+                "FROM assure_bindings b JOIN assure_heads h ON b.binding_ref = h.binding_ref "
+                "WHERE b.service_id LIKE 'agent-live-%'"
+            ).fetchall()
+        for sid, bref, pub_ref, priv_ref in rows:
+            b_c = store.get(bref)['content']
+            p_c = store.get(priv_ref)['content']
+            supi = str(b_c.get('supi') or '')
+            slot = 'ue1' if supi.endswith('0001') else ('ue2' if supi.endswith('0002') else None)
+            rows_out.append({
+                'slot': slot,
+                'service_id': sid,
+                'binding_ref': bref,
+                'policy_ref': pub_ref,
+                'supi': supi,
+                'ue_ipv4': b_c.get('ue_ipv4'),
+                'gbr_kbps': p_c.get('gbr_kbps'),
+                'mbr_kbps': p_c.get('mbr_kbps'),
+                'committed_mbps': round(float(p_c.get('gbr_kbps') or 0) / 1000.0, 3),
+                'class_id': (p_c.get('class') or {}).get('class_id'),
+            })
+        return rows_out
+
+    before = engine.observe()
+    before_classes = sorted(c['class_id'] for c in before['classes'])
+
+    if exec_mode == 'reset':
+        t_clean = time.perf_counter()
+        with sqlite3.connect(Path(cfg['assure_state_dir']) / 'records.sqlite') as db:
+            owned = db.execute("SELECT binding_ref, service_id FROM assure_bindings WHERE service_id LIKE 'agent-live-%'").fetchall()
+        for bref, sid in reversed(owned):
+            withdraw_and_release(bref, sid, 'reset')
+        cleanup_ms = round((time.perf_counter() - t_clean) * 1000.0, 2)
+        after = engine.observe()
+        after_classes = sorted(c['class_id'] for c in after['classes'])
+        baseline_restored = after_classes == foundation_classes
+        return {
+            'ok': (not errors) and baseline_restored,
+            'mode': 'reset',
+            'operation_id': cfg['operation_id'],
+            'cleanup_ms': cleanup_ms,
+            'before_classes': before_classes,
+            'after_classes': after_classes,
+            'foundation_classes': foundation_classes,
+            'baseline_restored': baseline_restored,
+            'retained': False,
+            'resident_policies': list_resident_policies(),
+            'cleanup': cleanup_records,
+            'errors': errors,
+        }
+
     basis = store.put({
         'version': 'r3-agent-live-basis-v1',
         'mode': 'observed',
@@ -86,36 +184,28 @@ def run_remote(cfg: dict) -> dict:
         'recorded_at': now(),
     })
 
-    # 仅清理上次本驱动（agent-live- 前缀）异常中断遗留的策略与绑定，绝不触碰其他业务
-    with sqlite3.connect(Path(cfg['assure_state_dir']) / 'records.sqlite') as db:
-        stale = db.execute("SELECT binding_ref, service_id FROM assure_bindings WHERE service_id LIKE 'agent-live-%'").fetchall()
-    for bref, sid in stale:
-        head = engine.head(bref)
-        if head:
-            priv = store.get(head[1])['content']
-            wd = store.put({
-                'version': 'r3-native-assure-withdraw-request-v1',
-                'task_id': cfg['operation_id'] + '-stale-wd-' + sid,
-                'binding_ref': bref,
-                'policy_ref': head[0],
-                'service_id': sid,
-                'backend_ref': engine.backend_ref,
-                'generation_ref': engine.generation_ref,
-                'owner_ref': priv['owner_ref'],
-                'window': window,
-                'rule_refs': rules,
-            })
-            post_json('/withdraw', wd)
-        post_json('/release-binding', {'binding_ref': bref, 'service_id': sid, 'window': window})
-
-    before = engine.observe()
-    before_classes = sorted(c['class_id'] for c in before['classes'])
     sessions = engine.backend.discover(before)['sessions']
+    session_by_supi = {s['body']['Supi']: s for s in sessions}
 
-    bindings: list[tuple[dict, dict, dict]] = []
-    installed: list[tuple[dict, dict, dict, dict, dict]] = []
+    # 检查既有 agent-live- 绑定：若为异常中断遗留的空绑定或失效会话则先行清理；健康驻留策略按 SUPI 保留供复用/叠加
+    resident_by_supi: dict[str, tuple[str, str, tuple[str, str], dict]] = {}
+    with sqlite3.connect(Path(cfg['assure_state_dir']) / 'records.sqlite') as db:
+        existing_rows = db.execute("SELECT binding_ref, service_id FROM assure_bindings WHERE service_id LIKE 'agent-live-%'").fetchall()
+    for bref, sid in existing_rows:
+        b_c = store.get(bref)['content']
+        supi = b_c.get('supi')
+        head = engine.head(bref)
+        active_sess = session_by_supi.get(supi)
+        if (not head) or (not active_sess) or (active_sess['sm_context_urn'] != b_c.get('sm_context_urn')):
+            withdraw_and_release(bref, sid, 'stale')
+        else:
+            priv_c = store.get(head[1])['content']
+            resident_by_supi[supi] = (bref, sid, head, priv_c)
+
+    new_bindings: list[tuple[dict, dict, dict]] = []
+    active_targets: list[tuple[dict, dict, dict, str, str | None]] = []
     step_records: list[dict] = []
-    errors: list[str] = []
+    steer_checks: list[dict] = []
 
     def dispatch_call(projection: dict, binding: dict, state: dict, effect: str) -> dict:
         missing = {
@@ -179,68 +269,193 @@ def run_remote(cfg: dict) -> dict:
         call = dispatch_call(proj, binding, state, 'install_policy') if mode == 'apply' else store.put({**proj, 'execution_context_ref': None})
         return call, post_json('/invoke', call)
 
-    t_exec_start = time.perf_counter()
+    policy_adjust_ms = 0.0
+    config_effective_ms = 0.0
+    policy_ok = False
+    config_effective_ok = False
+    iperf_ms = 0.0
+    cleanup_ms = 0.0
+    post_verify_errors: list[str] = []
+    effective_classes: list[str] = before_classes
+    committed_kbps = before['observation']['content']['committed_kbps']
+    headroom_kbps = before['observation']['content']['headroom_kbps']
+    measurements: list[dict] = []
+
     try:
+        # ---- 阶段 ⑤：策略调整（业务引导网关核对 + 原生 QoS 策略新建/更新/幂等复用） ----
+        t_policy_start = time.perf_counter()
+        steer_url = cfg.get('steer_url')
+        if steer_url and cfg.get('steer_targets'):
+            s_health = get_url_json(steer_url.rstrip('/') + '/healthz')
+            s_inst = s_health.get('instance') or {}
+            if s_inst.get('state') != 'ready':
+                raise RuntimeError('业务引导网关未处于 ready 状态')
+            for st in cfg['steer_targets']:
+                steer_checks.append({
+                    'service_id': st.get('service_id'),
+                    'slot': st.get('slot'),
+                    'target_location': st.get('target_location'),
+                    'gateway_instance': s_inst.get('instance_id'),
+                    'data_endpoint': f"{s_health.get('data_address')}:{s_health.get('data_port')}",
+                    'status': 'ready',
+                })
+
+        capacity_kbps = before['observation']['content']['capacity_kbps']
         for item in cfg['targets']:
             matching = [s for s in sessions if s['body']['Supi'] == item['supi']]
             if len(matching) != 1:
                 raise ValueError('未能定位唯一活跃 PDU 会话: ' + item['supi'])
             session = matching[0]
-            binding = post_json('/binding', {
-                'service_id': item['service_id'],
-                'sm_context_urn': session['sm_context_urn'],
-                'basis_ref': basis['ref'],
-            })
-            binding['service_id'] = item['service_id']
-            bindings.append((item, binding, session))
 
-            # 1. 只读预评估 assess
-            invoke_assure(item, binding, session, 'pre-assess', 'assess')
-            # 2. 真实下发 apply（PCF -> SMF -> PFCP QER/PDR -> OAI UPF）
-            t0 = time.perf_counter()
-            call, applied = invoke_assure(item, binding, session, 'apply', 'apply')
-            apply_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-            if applied.get('status') != 'completed' or applied.get('change_state') != 'changed':
-                raise ValueError('真实下发未完成: ' + json.dumps(applied, ensure_ascii=False))
-            installed.append((item, binding, session, call, applied))
+            tmp_src = {
+                'bandwidth_targets': [{'direction': 'downlink', 'min_mbps': item['min_mbps'], 'max_mbps': item['max_mbps']}],
+                'latency_target': None, 'packet_loss_target': None,
+            }
+            desired_map = native_rates(numeric_targets(tmp_src, ''), capacity_kbps)
 
-            # 3. 再次 assess 核验策略真实为 installed
+            if item['supi'] in resident_by_supi:
+                bref, existing_sid, head, priv_c = resident_by_supi[item['supi']]
+                item = {**item, 'service_id': existing_sid}
+                binding = {'ref': bref, 'service_id': existing_sid, 'content': store.get(bref)['content']}
+                if (
+                    priv_c.get('gbr_kbps') == desired_map['gbr_kbps']
+                    and priv_c.get('mbr_kbps') == desired_map['mbr_kbps']
+                ):
+                    t0 = time.perf_counter()
+                    _, assess_res = invoke_assure(item, binding, session, 'reuse-check', 'assess')
+                    pols = (assess_res.get('result') or {}).get('policies') or []
+                    if len(pols) == 1 and pols[0].get('state') == 'installed':
+                        apply_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                        active_targets.append((item, binding, session, 'reused', pols[0]['ref']))
+                        step_records.append({
+                            'slot': item['slot'],
+                            'service_id': item['service_id'],
+                            'business': item['business'],
+                            'min_mbps': item['min_mbps'],
+                            'max_mbps': item['max_mbps'],
+                            'policy_action': 'reused',
+                            'apply_status': 'completed',
+                            'apply_ref': head[0],
+                            'policy_ref': pols[0]['ref'],
+                            'class_id': (priv_c.get('class') or {}).get('class_id'),
+                            'verified_installed': False,
+                            'apply_elapsed_ms': apply_ms,
+                        })
+                        continue
+                # 同 UE 目标带宽变化：沿既有绑定执行受控更新（先撤旧后建新）
+                invoke_assure(item, binding, session, 'pre-assess', 'assess')
+                t0 = time.perf_counter()
+                _call, applied = invoke_assure(item, binding, session, 'apply', 'apply')
+                apply_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                if applied.get('status') != 'completed' or applied.get('change_state') != 'changed':
+                    raise ValueError('在线策略更新未完成: ' + json.dumps(applied, ensure_ascii=False))
+                new_head = engine.head(bref)
+                new_priv = store.get(new_head[1])['content'] if new_head else {}
+                active_targets.append((item, binding, session, 'updated', applied.get('ref')))
+                step_records.append({
+                    'slot': item['slot'],
+                    'service_id': item['service_id'],
+                    'business': item['business'],
+                    'min_mbps': item['min_mbps'],
+                    'max_mbps': item['max_mbps'],
+                    'policy_action': 'updated',
+                    'apply_status': applied['status'],
+                    'apply_ref': applied['ref'],
+                    'policy_ref': new_head[0] if new_head else None,
+                    'class_id': (new_priv.get('class') or {}).get('class_id'),
+                    'verified_installed': False,
+                    'apply_elapsed_ms': apply_ms,
+                })
+            else:
+                binding = post_json('/binding', {
+                    'service_id': item['service_id'],
+                    'sm_context_urn': session['sm_context_urn'],
+                    'basis_ref': basis['ref'],
+                })
+                binding['service_id'] = item['service_id']
+                new_bindings.append((item, binding, session))
+
+                invoke_assure(item, binding, session, 'pre-assess', 'assess')
+                t0 = time.perf_counter()
+                _call, applied = invoke_assure(item, binding, session, 'apply', 'apply')
+                apply_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                if applied.get('status') != 'completed' or applied.get('change_state') != 'changed':
+                    raise ValueError('真实下发未完成: ' + json.dumps(applied, ensure_ascii=False))
+                new_head = engine.head(binding['ref'])
+                new_priv = store.get(new_head[1])['content'] if new_head else {}
+                active_targets.append((item, binding, session, 'created', applied.get('ref')))
+                step_records.append({
+                    'slot': item['slot'],
+                    'service_id': item['service_id'],
+                    'business': item['business'],
+                    'min_mbps': item['min_mbps'],
+                    'max_mbps': item['max_mbps'],
+                    'policy_action': 'created',
+                    'apply_status': applied['status'],
+                    'apply_ref': applied['ref'],
+                    'policy_ref': new_head[0] if new_head else None,
+                    'class_id': (new_priv.get('class') or {}).get('class_id'),
+                    'verified_installed': False,
+                    'apply_elapsed_ms': apply_ms,
+                })
+
+        policy_adjust_ms = round((time.perf_counter() - t_policy_start) * 1000.0, 2)
+        policy_ok = True
+
+        # ---- 阶段 ⑥：配置生效（集群只读状态与 UPF 队列核验，核验完成即为编排终点 T_end） ----
+        t_eff_start = time.perf_counter()
+        for idx, (item, binding, session, _act, _aref) in enumerate(active_targets):
             _, post_assess = invoke_assure(item, binding, session, 'post-assess', 'assess')
             policies = (post_assess.get('result') or {}).get('policies') or []
             verified_installed = len(policies) == 1 and policies[0].get('state') == 'installed'
             if not verified_installed:
-                raise ValueError('策略安装后 assess 核验未见 installed: ' + json.dumps(post_assess, ensure_ascii=False))
+                raise ValueError('策略生效核验未见 installed: ' + json.dumps(post_assess, ensure_ascii=False))
+            step_records[idx]['policy_ref'] = policies[0]['ref']
+            step_records[idx]['verified_installed'] = True
 
-            step_records.append({
-                'slot': item['slot'],
-                'service_id': item['service_id'],
-                'business': item['business'],
-                'min_mbps': item['min_mbps'],
-                'max_mbps': item['max_mbps'],
-                'apply_status': applied['status'],
-                'apply_ref': applied['ref'],
-                'policy_ref': policies[0]['ref'],
-                'verified_installed': verified_installed,
-                'apply_elapsed_ms': apply_ms,
-            })
+        if steer_url and cfg.get('steer_targets'):
+            s_recheck = get_url_json(steer_url.rstrip('/') + '/healthz')
+            if (s_recheck.get('instance') or {}).get('state') != 'ready':
+                raise ValueError('生效核验阶段业务引导网关未就绪')
 
-        # 若启用实网过流量测量，在两条原生 QoS 策略生效期间同步运行双 UE 真实下行 TCP 实测
-        measurements: list[dict] = []
+        eff_obs = engine.observe()
+        effective_classes = sorted(c['class_id'] for c in eff_obs['classes'])
+        committed_kbps = eff_obs['observation']['content']['committed_kbps']
+        headroom_kbps = eff_obs['observation']['content']['headroom_kbps']
+        config_effective_ms = round((time.perf_counter() - t_eff_start) * 1000.0, 2)
+        config_effective_ok = True
+
+        # ---- 停表（T_end）之后：可选的真实业务过流量测速（严格不计入编排耗时，失败归入后置核验而非编排阶段） ----
         measure_seconds = int(cfg.get('measure_seconds') or 0)
-        if measure_seconds > 0 and installed:
-            def _measure_one(entry: tuple[dict, dict, dict, dict, dict]) -> dict:
-                item, _binding, session, _call, _applied = entry
-                data = json.loads(engine.backend.kube(
-                    '-n', cfg['cluster_namespace'], 'exec', 'deploy/' + item['deployment'], '--',
-                    'iperf3', '-c', cfg['traffic_host'], '-p', str(item['port']),
-                    '-B', session['body']['PDUAddress'], '-R', '-P', '1',
-                    '-t', str(measure_seconds), '-b', '20M', '-J', '--connect-timeout', '3000',
-                    timeout=measure_seconds + 25,
-                ))
+        if measure_seconds > 0 and active_targets:
+            t_meas_start = time.perf_counter()
+
+            def _measure_one(entry: tuple[dict, dict, dict, str, str | None]) -> dict:
+                item, _binding, session, _act, _aref = entry
+                try:
+                    data = json.loads(engine.backend.kube(
+                        '-n', cfg['cluster_namespace'], 'exec', 'deploy/' + item['deployment'], '--',
+                        'iperf3', '-c', cfg['traffic_host'], '-p', str(item['port']),
+                        '-B', session['body']['PDUAddress'], '-R', '-P', '1',
+                        '-t', str(measure_seconds), '-b', '20M', '-J', '--connect-timeout', '3000',
+                        timeout=measure_seconds + 25,
+                    ))
+                except Exception as m_exc:
+                    return {
+                        'slot': item['slot'],
+                        'service_id': item['service_id'],
+                        'planned_service_id': item['planned_service_id'],
+                        'process_status': 'failed',
+                        'conclusion': 'indeterminate',
+                        'error': str(m_exc),
+                    }
                 if data.get('error'):
                     return {
-                        'slot': item['slot'], 'service_id': item['service_id'],
-                        'process_status': 'failed', 'conclusion': 'indeterminate',
+                        'slot': item['slot'],
+                        'service_id': item['service_id'],
+                        'planned_service_id': item['planned_service_id'],
+                        'process_status': 'failed',
+                        'conclusion': 'indeterminate',
                         'error': str(data['error']),
                     }
                 rsum = data['end']['sum_received']
@@ -258,64 +473,76 @@ def run_remote(cfg: dict) -> dict:
                     'conclusion': 'met' if (min_ok and max_ok) else 'not_met',
                 }
 
-            with ThreadPoolExecutor(max_workers=len(installed)) as pool:
-                measurements = list(pool.map(_measure_one, installed))
+            with ThreadPoolExecutor(max_workers=len(active_targets)) as pool:
+                measurements = list(pool.map(_measure_one, active_targets))
+            for m in measurements:
+                if m.get('error'):
+                    post_verify_errors.append(f"{str(m.get('slot', '')).upper()}: {m['error']}")
+            iperf_ms = round((time.perf_counter() - t_meas_start) * 1000.0, 2)
     except Exception as exc:
+        if not policy_ok and policy_adjust_ms == 0.0:
+            policy_adjust_ms = round((time.perf_counter() - t_policy_start) * 1000.0, 2)
+        elif policy_ok and not config_effective_ok and config_effective_ms == 0.0:
+            config_effective_ms = round((time.perf_counter() - t_eff_start) * 1000.0, 2)
         measurements = []
         errors.append(str(exc))
 
-    exec_elapsed_ms = round((time.perf_counter() - t_exec_start) * 1000.0, 2)
-    cleanup_records: list[dict] = []
-    if cfg.get('auto_recover', True):
-        # 按注册逆序对账每个业务绑定：先经 /state 等待服务端锁完成在途写操作，若已生成策略头则先撤回策略再释放绑定
-        for item, binding, _ in reversed(bindings):
-            try:
-                try:
-                    post_json('/state', {'binding_ref': binding['ref'], 'service_id': item['service_id']})
-                except Exception:
-                    pass
-                head = engine.head(binding['ref'])
-                if head:
-                    private = store.get(head[1])['content']
-                    wd = store.put({
-                        'version': 'r3-native-assure-withdraw-request-v1',
-                        'task_id': cfg['operation_id'] + '-' + item['slot'] + '-withdraw',
-                        'binding_ref': binding['ref'],
-                        'policy_ref': head[0],
-                        'service_id': item['service_id'],
-                        'backend_ref': engine.backend_ref,
-                        'generation_ref': engine.generation_ref,
-                        'owner_ref': private['owner_ref'],
-                        'window': window,
-                        'rule_refs': rules,
-                    })
-                    res = post_json('/withdraw', wd)
-                    cleanup_records.append({'action': 'withdraw', 'service_id': item['service_id'], 'status': res.get('status') or res.get('state'), 'ref': res.get('ref')})
-            except Exception as exc:
-                errors.append('withdraw_error(' + item['service_id'] + '): ' + str(exc))
+    auto_recover = bool(cfg.get('auto_recover', True))
+    if auto_recover:
+        t_clean = time.perf_counter()
+        with sqlite3.connect(Path(cfg['assure_state_dir']) / 'records.sqlite') as db:
+            all_owned = db.execute("SELECT binding_ref, service_id FROM assure_bindings WHERE service_id LIKE 'agent-live-%'").fetchall()
+        for bref, sid in reversed(all_owned):
+            withdraw_and_release(bref, sid, 'recover')
+        cleanup_ms = round((time.perf_counter() - t_clean) * 1000.0, 2)
+        after = engine.observe()
+        after_classes = sorted(c['class_id'] for c in after['classes'])
+        baseline_restored = after_classes == foundation_classes
+        retained = False
+    elif errors and new_bindings:
+        # 交互驻留模式下若编排下发/生效核验失败，仅回滚本轮新建的半成品绑定，不破坏此前已生效的其他驻留策略
+        t_clean = time.perf_counter()
+        for item, binding, _ in reversed(new_bindings):
+            withdraw_and_release(binding['ref'], item['service_id'], 'rollback')
+        cleanup_ms = round((time.perf_counter() - t_clean) * 1000.0, 2)
+        after = engine.observe()
+        after_classes = sorted(c['class_id'] for c in after['classes'])
+        baseline_restored = after_classes == foundation_classes
+        retained = False
+    else:
+        after_classes = effective_classes
+        baseline_restored = True
+        retained = len(active_targets) > 0
 
-            try:
-                rel = post_json('/release-binding', {'binding_ref': binding['ref'], 'service_id': item['service_id'], 'window': window})
-                cleanup_records.append({'action': 'release_binding', 'service_id': item['service_id'], 'result': rel})
-            except Exception as exc:
-                errors.append('release_binding_error(' + item['service_id'] + '): ' + str(exc))
-
-    after = engine.observe()
-    after_classes = sorted(c['class_id'] for c in after['classes'])
-    baseline_restored = after_classes == before_classes
-
+    exec_elapsed_ms = round(policy_adjust_ms + config_effective_ms, 2)
+    orchestration_ok = (not errors) and policy_ok and config_effective_ok and len(step_records) == len(cfg['targets'])
     all_met = all(m.get('conclusion') == 'met' for m in measurements) if measurements else True
     return {
-        'ok': (not errors) and baseline_restored and len(step_records) == len(cfg['targets']) and all_met,
+        'ok': orchestration_ok and (baseline_restored if auto_recover else True) and all_met and (not post_verify_errors),
+        'orchestration_ok': orchestration_ok,
+        'policy_ok': policy_ok,
+        'config_effective_ok': config_effective_ok,
         'operation_id': cfg['operation_id'],
+        'policy_adjust_ms': policy_adjust_ms,
+        'config_effective_ms': config_effective_ms,
+        'iperf_ms': iperf_ms,
+        'cleanup_ms': cleanup_ms,
         'exec_elapsed_ms': exec_elapsed_ms,
         'before_classes': before_classes,
+        'effective_classes': effective_classes,
         'after_classes': after_classes,
+        'foundation_classes': foundation_classes,
+        'committed_kbps': committed_kbps,
+        'headroom_kbps': headroom_kbps,
         'baseline_restored': baseline_restored,
+        'retained': retained,
+        'resident_policies': list_resident_policies(),
+        'steer_checks': steer_checks,
         'steps': step_records,
         'measurements': measurements,
         'cleanup': cleanup_records,
         'errors': errors,
+        'post_verify_errors': post_verify_errors,
     }
 
 

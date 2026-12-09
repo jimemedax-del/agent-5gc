@@ -208,7 +208,7 @@ def handler(store, port):
                         return self.send(404, {'error': str(exc).strip("'")})
                     except RuntimeError as exc:
                         return self.send(409, {'error': str(exc)[:400]})
-                if path not in ('/api/agent/run', '/api/agent/k8s/action'):
+                if path not in ('/api/agent/run', '/api/agent/k8s/action', '/api/agent/lifecycle'):
                     return self.send(404, {'error': '操作不存在'})
                 try:
                     if self.headers.get('Content-Type', '').split(';')[0] != 'application/json' or self.headers.get('Transfer-Encoding'):
@@ -216,10 +216,12 @@ def handler(store, port):
                     length = int(self.headers.get('Content-Length', '0'))
                     if not 1 <= length <= 40000:
                         raise ValueError('请求长度必须在 1–40000 字节内。')
-                    self.connection.settimeout(5)
+                    self.connection.settimeout(30)
                     value = json.loads(self.rfile.read(length))
                     if path == '/api/agent/run':
                         return self.send(202, store.agent.start_run(value))
+                    if path == '/api/agent/lifecycle':
+                        return self.send(200, store.agent.lifecycle_action(value))
                     return self.send(200, store.agent.k8s_action(value))
                 except (ValueError, UnicodeDecodeError, TypeError) as exc:
                     return self.send(400, {'error': str(exc)[:500]})

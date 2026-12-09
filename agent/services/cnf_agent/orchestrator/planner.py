@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import re
+import time
 from typing import Any, Protocol
 
 from ..runtime.model_config import DeepSeekSettings
@@ -50,12 +51,19 @@ class PlanningAttempt(Contract):
     validation_ref: str
     status: str
     issue_count: int
+    propose_ms: float = 0.0
+    validate_ms: float = 0.0
 
 
 class PlanningOutcome(Contract):
     proposal: NormalizedProposal
     validation: ValidationResult
     attempts: tuple[PlanningAttempt, ...]
+    initial_planning_ms: float = 0.0
+    pre_dispatch_validation_ms: float = 0.0
+    replan_triggered: bool = False
+    replan_rounds: int = 0
+    replan_ms: float = 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -302,9 +310,13 @@ def validate_proposal(
     total_dl_mbps = 0.0
 
     budget_limit = DEFAULT_SHARED_DL_BUDGET_MBPS
+    pool_limit = DEFAULT_SHARED_DL_BUDGET_MBPS
+    pool_allocations: tuple[dict[str, Any], ...] = ()
     if obs and obs.capacity.items:
         dl_pools = [p for p in obs.capacity.items if getattr(p, 'resource', None) == 'qos_bandwidth' and getattr(p, 'direction', None) == 'downlink']
         if dl_pools and dl_pools[0].limit is not None:
+            pool_limit = dl_pools[0].limit
+            pool_allocations = dl_pools[0].allocations
             budget_limit = dl_pools[0].limit - (dl_pools[0].committed or 0.0)
 
     for idx, draft in enumerate(output.intents):
@@ -354,10 +366,17 @@ def validate_proposal(
                 target_doc=proposal.ref, target_path='/intents',
             ))
 
-    if total_dl_mbps > budget_limit + 1e-9:
+    releasable_mbps = sum(
+        float(a.get('committed_mbps') or 0.0)
+        for a in pool_allocations
+        if a.get('user_slot') in active_assure_slots
+    )
+    effective_budget = min(pool_limit, budget_limit + releasable_mbps)
+
+    if total_dl_mbps > effective_budget + 1e-9:
         r6_keys.append(_add_issue(
             issues, kind='invalid', blocking=True,
-            message=f'Total planned downlink reservation {total_dl_mbps:.2f} Mbps exceeds available shared budget {budget_limit:.2f} Mbps.',
+            message=f'Total planned downlink reservation {total_dl_mbps:.2f} Mbps exceeds available shared budget {effective_budget:.2f} Mbps.',
             target_doc=proposal.ref, target_path='/chains',
         ))
     checks.append(ValidationCheck(rule_id='capability_and_budget', status='failed' if r6_keys else 'passed', issue_keys=tuple(r6_keys)))
@@ -427,9 +446,15 @@ def plan_with_repair(
     validation: ValidationResult | None = None
 
     for round_idx in range(1, max_repairs + 2):
+        t_prop = time.perf_counter()
         raw_output = provider.propose(model_input, repair_feedback=feedback)
         proposal = normalize_proposal(model_input, raw_output)
+        propose_ms = round((time.perf_counter() - t_prop) * 1000.0, 2)
+
+        t_val = time.perf_counter()
         validation = validate_proposal(model_input, proposal, now=now)
+        validate_ms = round((time.perf_counter() - t_val) * 1000.0, 2)
+
         attempts.append(
             PlanningAttempt(
                 round_index=round_idx,
@@ -437,6 +462,8 @@ def plan_with_repair(
                 validation_ref=validation.ref,
                 status=validation.status,
                 issue_count=len(validation.issues),
+                propose_ms=propose_ms,
+                validate_ms=validate_ms,
             )
         )
         if validation.status == 'passed' or round_idx > max_repairs or not _is_repairable(validation):
@@ -444,7 +471,19 @@ def plan_with_repair(
         feedback = tuple(i for i in validation.issues if i.blocking)
 
     assert proposal is not None and validation is not None
-    return PlanningOutcome(proposal=proposal, validation=validation, attempts=tuple(attempts))
+    first = attempts[0]
+    replan_attempts = attempts[1:]
+    replan_ms = round(sum(a.propose_ms + a.validate_ms for a in replan_attempts), 2)
+    return PlanningOutcome(
+        proposal=proposal,
+        validation=validation,
+        attempts=tuple(attempts),
+        initial_planning_ms=first.propose_ms,
+        pre_dispatch_validation_ms=first.validate_ms,
+        replan_triggered=bool(replan_attempts),
+        replan_rounds=len(replan_attempts),
+        replan_ms=replan_ms,
+    )
 
 
 # ---------------------------------------------------------------------------

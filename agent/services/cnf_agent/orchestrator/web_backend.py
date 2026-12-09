@@ -32,7 +32,7 @@ from .contracts import (
     make_ref,
 )
 from .k8s_runtime import DEFAULT_KUBECONFIG, K8sRuntimeDriver
-from .live_runner import run_live_agent_chain
+from .live_runner import reset_live_environment, run_live_agent_chain
 from .perception import ClusterPerceptor
 from .planner import DeepSeekPlanner, PlanningOutcome, RuleBaselinePlanner, plan_with_repair
 from .scheduler import DryRunFunctionAdapter, execute_proposal, recover_operation
@@ -134,14 +134,44 @@ def _default_fixture_snapshot() -> ObservationSnapshot:
     )
 
 
+CALL_FLOW_LANES: list[dict[str, str]] = [
+    {'id': 'agent', 'label': 'Agent 编排器'},
+    {'id': 'k8s', 'label': 'K8s API'},
+    {'id': 'steer', 'label': '引导网关'},
+    {'id': 'pcf_smf', 'label': 'PCF / SMF'},
+    {'id': 'upf', 'label': 'OAI UPF'},
+]
+
+
 def _blank_stages() -> list[dict[str, Any]]:
     return [
-        {'id': 'perceive', 'index': 1, 'title': '① 现场感知', 'status': 'idle', 'summary': '待运行', 'elapsedMs': None, 'details': []},
-        {'id': 'plan', 'index': 2, 'title': '② 方案规划与校验', 'status': 'idle', 'summary': '待运行', 'elapsedMs': None, 'details': []},
-        {'id': 'execute', 'index': 3, 'title': '③ 配置下发', 'status': 'idle', 'summary': '待运行', 'elapsedMs': None, 'details': []},
-        {'id': 'measure', 'index': 4, 'title': '④ 业务实测与反馈', 'status': 'idle', 'summary': '待运行', 'elapsedMs': None, 'details': []},
-        {'id': 'recover', 'index': 5, 'title': '⑤ 撤场与恢复', 'status': 'idle', 'summary': '待运行', 'elapsedMs': None, 'details': []},
+        {'id': 'decision', 'index': 1, 'title': '① 编排决策', 'status': 'idle', 'summary': '待运行', 'elapsedMs': None, 'details': []},
+        {'id': 'validate', 'index': 2, 'title': '② 下发前校验', 'status': 'idle', 'summary': '待运行', 'elapsedMs': None, 'details': []},
+        {'id': 'dispatch', 'index': 3, 'title': '③ 下发', 'status': 'idle', 'summary': '待运行', 'elapsedMs': None, 'details': []},
+        {'id': 'container', 'index': 4, 'title': '④ 拉镜像或复用', 'status': 'idle', 'summary': '待运行', 'elapsedMs': None, 'details': []},
+        {'id': 'policy', 'index': 5, 'title': '⑤ 策略调整', 'status': 'idle', 'summary': '待运行', 'elapsedMs': None, 'details': []},
+        {'id': 'effective', 'index': 6, 'title': '⑥ 配置生效', 'status': 'idle', 'summary': '待运行', 'elapsedMs': None, 'details': []},
     ]
+
+
+def _blank_replan() -> dict[str, Any]:
+    return {
+        'triggered': False,
+        'rounds': 0,
+        'elapsedMs': 0.0,
+        'elapsedText': '0.00 s',
+        'summary': '首轮校验直接通过，未触发重规划',
+        'details': [],
+    }
+
+
+def _startup_label(startup_mode: str | None) -> str:
+    return {
+        'cold_start': '冷启动（0→1 拉起）',
+        'reuse': '实例复用',
+        'dry_run': '离线演练',
+        'plan': '方案确定',
+    }.get(str(startup_mode or ''), '待判定')
 
 
 def _format_perception_details(snapshot: ObservationSnapshot, source_label: str) -> tuple[str, list[dict[str, Any]]]:
@@ -269,8 +299,16 @@ class OrchestratorWebBackend:
         self.token = secrets.token_hex(24)
         self.lock = threading.RLock()
         self.jobs: dict[str, dict[str, Any]] = {}
+        self.session_job_ids: list[str] = []
         self.active_job_id: str | None = None
         self.saved_records: list[dict[str, Any]] = []
+        self.resident_state: dict[str, Any] = {
+            'active': False,
+            'committedMbps': 0.0,
+            'limitMbps': 10.0,
+            'policies': [],
+            'updatedAt': None,
+        }
         self._load_saved_records()
 
     def close(self) -> None:
@@ -312,6 +350,7 @@ class OrchestratorWebBackend:
                 (active_job and active_job.get('status') == 'running' and active_job.get('mode') == 'live')
                 or self._traffic_busy()
             )
+            turns = [self._job_public(self.jobs[jid]) for jid in self.session_job_ids if jid in self.jobs]
             return {
                 'enabled': self.enabled,
                 'configured': self._deepseek_configured(),
@@ -320,6 +359,8 @@ class OrchestratorWebBackend:
                 'clusterBusy': cluster_busy,
                 'activeJobId': self.active_job_id,
                 'activeJob': self._job_public(active_job) if active_job else None,
+                'turns': turns[-12:],
+                'resident': dict(self.resident_state),
                 'saved': [self._saved_summary(r) for r in self.saved_records],
                 'token': self.token,
             }
@@ -331,10 +372,12 @@ class OrchestratorWebBackend:
             'title': rec.get('title') or rec.get('modeLabel', '编排记录'),
             'mode': rec.get('mode'),
             'modeLabel': rec.get('modeLabel'),
+            'startupMode': rec.get('startupMode'),
+            'startupLabel': rec.get('startupLabel'),
             'provider': rec.get('provider'),
             'status': rec.get('status'),
             'passed': rec.get('passed'),
-            'elapsedText': rec.get('elapsedText', '—'),
+            'elapsedText': rec.get('orchestrationText') or rec.get('elapsedText', '—'),
             'createdAt': rec.get('createdAt'),
             'savedAt': rec.get('savedAt'),
         }
@@ -404,7 +447,7 @@ class OrchestratorWebBackend:
     def start_run(self, payload: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(payload, dict):
             raise ValueError('请求体必须为 JSON 对象。')
-        allowed_keys = {'messages', 'mode', 'provider', 'measureSeconds', 'includeVideo', 'videoSource', 'videoUploadId'}
+        allowed_keys = {'messages', 'mode', 'provider', 'measureSeconds', 'includeVideo', 'videoSource', 'videoUploadId', 'autoRecover'}
         extra = set(payload) - allowed_keys
         if extra:
             raise ValueError(f'存在不支持的参数：{sorted(extra)}')
@@ -458,22 +501,40 @@ class OrchestratorWebBackend:
             if provider == 'deepseek' and not self._deepseek_configured():
                 raise RuntimeError(f'本机未配置 DeepSeek 密钥（{self.config_path} 或 DEEPSEEK_API_KEY）。')
 
+            auto_recover = bool(payload.get('autoRecover', False))
             job_id = uuid4().hex[:16]
             title_hint = messages[0][:24] + ('…' if len(messages[0]) > 24 else '')
             job: dict[str, Any] = {
                 'id': job_id,
+                'turnIndex': len(self.session_job_ids) + 1,
                 'title': f'{title_hint} · {MODE_LABELS[mode]}',
                 'messages': messages,
                 'mode': mode,
                 'modeLabel': MODE_LABELS[mode],
+                'startupMode': mode if mode != 'live' else None,
+                'startupLabel': _startup_label(mode if mode != 'live' else None),
                 'provider': provider,
                 'status': 'running',
                 'passed': None,
-                'phase': 'perceive',
+                'phase': 'decision',
                 'topoLoad': 0.0,
                 'topoMetrics': {},
                 'dualFlow': len(messages) > 1 or ('UE2' in ' '.join(messages).upper()),
                 'stages': _blank_stages(),
+                'replan': _blank_replan(),
+                'callFlow': {'lanes': CALL_FLOW_LANES, 'steps': [], 'stopClockMs': None},
+                'postVerification': {
+                    'enabled': bool(mode == 'live' and (measure_seconds > 0 or video_path is not None)),
+                    'status': 'idle',
+                    'items': [],
+                    'iperfMs': 0.0,
+                    'videoMs': 0.0,
+                    'cleanupMs': 0.0,
+                },
+                'retentionState': 'no_mutation' if mode != 'live' else ('auto_reset' if auto_recover else 'running'),
+                'orchestrationLocked': False,
+                'orchestrationMs': None,
+                'orchestrationText': '计时中…',
                 'elapsedMs': None,
                 'elapsedText': '进行中',
                 'error': None,
@@ -484,11 +545,12 @@ class OrchestratorWebBackend:
                 'rawReport': None,
             }
             self.jobs[job_id] = job
+            self.session_job_ids.append(job_id)
             self.active_job_id = job_id
 
         worker = threading.Thread(
             target=self._run_worker,
-            args=(job_id, messages, mode, provider, measure_seconds, video_path),
+            args=(job_id, messages, mode, provider, measure_seconds, video_path, auto_recover),
             daemon=True,
         )
         worker.start()
@@ -530,11 +592,12 @@ class OrchestratorWebBackend:
         provider_name: str,
         measure_seconds: int,
         video_path: Path | None,
+        auto_recover: bool = False,
     ) -> None:
         t0 = time.perf_counter()
         try:
             if mode == 'live':
-                self._run_live(job_id, messages, provider_name, measure_seconds, video_path, t0)
+                self._run_live(job_id, messages, provider_name, measure_seconds, video_path, auto_recover, t0)
             else:
                 self._run_non_live(job_id, messages, mode, provider_name, t0)
         except Exception as exc:
@@ -542,12 +605,16 @@ class OrchestratorWebBackend:
             with self.lock:
                 job = self.jobs[job_id]
                 if job['status'] == 'running':
+                    orch_ms = job['orchestrationMs'] if job.get('orchestrationLocked') and job.get('orchestrationMs') is not None else total_ms
                     job['status'] = 'failed'
                     job['passed'] = False
                     job['phase'] = 'blocked'
                     job['error'] = str(exc)[:600]
-                    job['elapsedMs'] = total_ms
-                    job['elapsedText'] = _fmt_ms(total_ms)
+                    job['orchestrationMs'] = orch_ms
+                    job['orchestrationText'] = _fmt_ms(orch_ms)
+                    job['elapsedMs'] = orch_ms
+                    job['elapsedText'] = _fmt_ms(orch_ms)
+                    job['retentionState'] = 'no_mutation'
                     job['finishedAt'] = _utc_now()
                     job['summaryLines'] = [f'执行中断：{str(exc)[:180]}']
                     job['rawReport'] = {
@@ -557,7 +624,7 @@ class OrchestratorWebBackend:
                         'messages': messages,
                         'passed': False,
                         'error': str(exc)[:1000],
-                        'elapsed_ms': total_ms,
+                        'elapsed_ms': orch_ms,
                     }
         finally:
             with self.lock:
@@ -570,6 +637,258 @@ class OrchestratorWebBackend:
             return DeepSeekPlanner(DeepSeekSettings.load(cfg))
         return RuleBaselinePlanner()
 
+    @staticmethod
+    def _split_plan_and_check_details(
+        outcome: PlanningOutcome,
+        obs_ms: float,
+        p_sum: str,
+        p_det: list[dict[str, Any]],
+    ) -> tuple[str, list[dict[str, Any]], str, list[dict[str, Any]], dict[str, Any], float]:
+        pl_sum, pl_det, est_load = _format_plan_details(outcome)
+        chain_boxes = [g for g in pl_det if g['group'] == '业务链方案']
+        check_boxes = [g for g in pl_det if g['group'] != '业务链方案']
+
+        dec_sub = {
+            'group': '编排决策子项耗时',
+            'items': [
+                f'环境感知（节点、功能与带宽余量）：{_fmt_ms(obs_ms)}（{obs_ms:.2f} ms）',
+                f'首轮方案生成与规范化：{_fmt_ms(outcome.initial_planning_ms)}（{outcome.initial_planning_ms:.2f} ms）',
+                f'环境摘要：{p_sum}',
+            ],
+        }
+        dec_sum = f'已提取 {len(outcome.proposal.model_output.intents)} 项意图（感知 {_fmt_ms(obs_ms)} + 决策 {_fmt_ms(outcome.initial_planning_ms)}）'
+        dec_details = [dec_sub] + chain_boxes + p_det
+
+        passed_count = sum(1 for c in outcome.validation.checks if c.status == 'passed')
+        total_checks = len(outcome.validation.checks)
+        if outcome.validation.status == 'passed':
+            val_sum = f'{passed_count}/{total_checks} 项确定性约束全部通过'
+        else:
+            val_sum = pl_sum
+
+        replan_info = _blank_replan()
+        if outcome.replan_triggered:
+            replan_lines = [
+                f'第 {a.round_index} 轮返工：规划 {a.propose_ms:.2f} ms + 校验 {a.validate_ms:.2f} ms → {a.status}（问题数 {a.issue_count}）'
+                for a in outcome.attempts[1:]
+            ]
+            replan_info = {
+                'triggered': True,
+                'rounds': outcome.replan_rounds,
+                'elapsedMs': outcome.replan_ms,
+                'elapsedText': _fmt_ms(outcome.replan_ms),
+                'summary': f'首轮存在结构冲突，独立执行 {outcome.replan_rounds} 轮局部重规划（耗时 {_fmt_ms(outcome.replan_ms)}，未混入①②）',
+                'details': [{'group': '独立重规划明细', 'items': replan_lines}],
+            }
+        return dec_sum, dec_details, val_sum, check_boxes, replan_info, est_load
+
+    @staticmethod
+    def _build_call_flow(
+        *,
+        mode: str,
+        startup_mode: str | None,
+        stages: list[dict[str, Any]],
+        replan: dict[str, Any],
+        orchestration_ms: float | None,
+        raw_summary: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        stage_map = {s['id']: s for s in stages}
+        raw = raw_summary or {}
+        live_exec = raw.get('live_execution') or {}
+        k8s_acts = raw.get('k8s_lifecycle') or []
+        steps: list[dict[str, Any]] = []
+
+        s1 = stage_map['decision']
+        steps.append({
+            'id': 'cf-decision',
+            'stageIndex': '①',
+            'stageId': 'decision',
+            'from': 'agent',
+            'to': 'agent',
+            'kind': 'self',
+            'protocol': 'Perception + LLM/Rule',
+            'title': '编排决策（环境感知 + 首轮方案生成）',
+            'subtitle': s1.get('summary') or '解析需求并生成服务功能链',
+            'elapsedMs': s1.get('elapsedMs'),
+            'status': s1.get('status', 'idle'),
+            'evidence': {
+                'title': '① 编排决策证据',
+                'badge': _fmt_ms(s1.get('elapsedMs')),
+                'rows': [
+                    f"观测快照引用：{raw.get('observation_ref') or '离线拓扑快照'}",
+                    f"能力目录引用：{raw.get('catalog_ref') or 'r3-function-catalog-v1'}",
+                    f"生成方案引用：{raw.get('proposal_ref') or '待生成'}",
+                ],
+                'details': s1.get('details') or [],
+            },
+        })
+
+        s2 = stage_map['validate']
+        steps.append({
+            'id': 'cf-validate',
+            'stageIndex': '②',
+            'stageId': 'validate',
+            'from': 'agent',
+            'to': 'agent',
+            'kind': 'self',
+            'protocol': 'Deterministic Gate (6 Rules)',
+            'title': '下发前确定性安全校验',
+            'subtitle': s2.get('summary') or '核验容量预算、拓扑依赖与来源绑定',
+            'elapsedMs': s2.get('elapsedMs'),
+            'status': s2.get('status', 'idle'),
+            'evidence': {
+                'title': '② 下发前校验回执',
+                'badge': _fmt_ms(s2.get('elapsedMs')),
+                'rows': [
+                    f"校验回执引用：{raw.get('validation_ref') or 'r3-deterministic-validator-v1'}",
+                    f"校验结论：{raw.get('validation_status') or s2.get('status')}",
+                    f"可执行意图：{', '.join(raw.get('preparation_intent_keys') or []) or '无（离线或拦截）'}",
+                ],
+                'details': s2.get('details') or [],
+            },
+        })
+
+        if replan.get('triggered'):
+            steps.append({
+                'id': 'cf-replan',
+                'stageIndex': '↳',
+                'stageId': 'replan',
+                'from': 'agent',
+                'to': 'agent',
+                'kind': 'replan',
+                'protocol': f"Local Repair ({replan.get('rounds', 1)} 轮)",
+                'title': '局部重规划（独立单列计时）',
+                'subtitle': replan.get('summary') or '有界冲突修正',
+                'elapsedMs': replan.get('elapsedMs'),
+                'status': 'done',
+                'evidence': {
+                    'title': '局部重规划返工记录',
+                    'badge': _fmt_ms(replan.get('elapsedMs')),
+                    'rows': ['该耗时单独记录，未混入首轮「① 编排决策」与「② 下发前校验」。'],
+                    'details': replan.get('details') or [],
+                },
+            })
+
+        s3 = stage_map['dispatch']
+        steps.append({
+            'id': 'cf-dispatch',
+            'stageIndex': '③',
+            'stageId': 'dispatch',
+            'from': 'agent',
+            'to': 'k8s',
+            'kind': 'call',
+            'protocol': 'DAG + K8s AppsV1 PATCH' if mode == 'live' else 'DAG Translation',
+            'title': '编排指令转译与下发',
+            'subtitle': s3.get('summary') or '展开依赖波次并提交目标状态',
+            'elapsedMs': s3.get('elapsedMs'),
+            'status': s3.get('status', 'idle'),
+            'evidence': {
+                'title': '③ 下发波次与控制载荷',
+                'badge': _fmt_ms(s3.get('elapsedMs')),
+                'rows': [
+                    f"执行操作号：{live_exec.get('operation_id') or '离线仿真'}",
+                    f"拓扑波次数：{len(raw.get('dag_waves') or [])} 波次",
+                ],
+                'details': s3.get('details') or [],
+            },
+        })
+
+        s4 = stage_map['container']
+        k8s_rows = [
+            f"{a.get('deployment')} ({a.get('kind')})：{a.get('action')} @ {NODE_LABELS.get(a.get('target_node') or '', a.get('target_node') or '—')} · Pod IP {a.get('pod_ip') or '—'}"
+            for a in k8s_acts
+        ]
+        steps.append({
+            'id': 'cf-container',
+            'stageIndex': '④',
+            'stageId': 'container',
+            'from': 'k8s',
+            'to': 'agent',
+            'kind': 'return',
+            'protocol': 'Pod Readiness (0→1)' if startup_mode == 'cold_start' else 'Warm Pod Hit (1/1)',
+            'title': f"拉镜像或复用 · {_startup_label(startup_mode)}",
+            'subtitle': s4.get('summary') or '功能实例容器就绪确认',
+            'elapsedMs': s4.get('elapsedMs'),
+            'status': s4.get('status', 'idle'),
+            'badge': _startup_label(startup_mode),
+            'evidence': {
+                'title': '④ 动态容器实例生命周期证据',
+                'badge': _startup_label(startup_mode),
+                'rows': k8s_rows or ['无动态容器扩缩容动作（离线模式或沿用宿主机常驻实例）'],
+                'details': s4.get('details') or [],
+            },
+        })
+
+        s5 = stage_map['policy']
+        steer_checks = live_exec.get('steer_checks') or []
+        qos_steps = live_exec.get('steps') or []
+        pol_rows = [
+            f"引导网关 {sc.get('gateway_instance')} → 目标域 {sc.get('target_location')} ({sc.get('data_endpoint')})"
+            for sc in steer_checks
+        ] + [
+            f"原生保障 {st.get('slot', '').upper()} ({st.get('policy_action', 'created')})：min={st.get('min_mbps')} / max={st.get('max_mbps')} Mbps → UPF 队列 {st.get('class_id') or '已绑定'}"
+            for st in qos_steps
+        ]
+        steps.append({
+            'id': 'cf-policy',
+            'stageIndex': '⑤',
+            'stageId': 'policy',
+            'from': 'agent',
+            'to': 'upf',
+            'via': ['steer', 'pcf_smf'],
+            'kind': 'call',
+            'protocol': 'HTTP Route + N5/N4 PFCP',
+            'title': '业务路由与原生 QoS 策略调整',
+            'subtitle': s5.get('summary') or '写入引导转发策略及 PCF→SMF→PFCP→UPF 队列',
+            'elapsedMs': s5.get('elapsedMs'),
+            'status': s5.get('status', 'idle'),
+            'evidence': {
+                'title': '⑤ 策略调整与 PFCP 队列证据',
+                'badge': _fmt_ms(s5.get('elapsedMs')),
+                'rows': pol_rows or ['未对真实 UPF 写入策略'],
+                'details': s5.get('details') or [],
+            },
+        })
+
+        s6 = stage_map['effective']
+        eff_classes = live_exec.get('effective_classes') or live_exec.get('after_classes') or []
+        committed_k = live_exec.get('committed_kbps')
+        headroom_k = live_exec.get('headroom_kbps')
+        eff_rows = []
+        if eff_classes:
+            eff_rows.append(f"UPF 生效 HTB 队列：{', '.join(eff_classes)}")
+        if committed_k is not None and headroom_k is not None:
+            eff_rows.append(f"UPF 共享根预算：已占 {committed_k / 1000.0:.2f} Mbps / 剩余 {headroom_k / 1000.0:.2f} Mbps")
+        for st in qos_steps:
+            eff_rows.append(f"{st.get('slot', '').upper()} 策略回执：{st.get('policy_ref') or '已核验'} · installed={st.get('verified_installed')}")
+        steps.append({
+            'id': 'cf-effective',
+            'stageIndex': '⑥',
+            'stageId': 'effective',
+            'from': 'upf',
+            'to': 'agent',
+            'via': ['k8s', 'steer'],
+            'kind': 'return',
+            'protocol': 'Read-only State & HTB Verify',
+            'title': '配置集群生效核验（到达 T_end 停表）',
+            'subtitle': s6.get('summary') or '确认容器、路由与 UPF 队列均已生效',
+            'elapsedMs': s6.get('elapsedMs'),
+            'status': s6.get('status', 'idle'),
+            'evidence': {
+                'title': '⑥ 配置生效核验与 T_end 停表证据',
+                'badge': _fmt_ms(s6.get('elapsedMs')),
+                'rows': eff_rows or ['离线模式配置闭环核对完成'],
+                'details': s6.get('details') or [],
+            },
+        })
+
+        return {
+            'lanes': CALL_FLOW_LANES,
+            'steps': steps,
+            'stopClockMs': orchestration_ms,
+            'stopClockText': _fmt_ms(orchestration_ms),
+        }
+
     def _run_non_live(
         self,
         job_id: str,
@@ -578,8 +897,8 @@ class OrchestratorWebBackend:
         provider_name: str,
         t0: float,
     ) -> None:
-        # ① 现场感知
-        self._update_stage(job_id, 'perceive', status='running', summary='正在采集集群节点与功能状态…', phase='perceive')
+        # ① 编排决策（感知 + 首轮方案生成） & ② 下发前校验
+        self._update_stage(job_id, 'decision', status='running', summary='正在读取拓扑状态并生成编排方案…', phase='decision')
         t_obs = time.perf_counter()
         source_label = '离线标准拓扑快照'
         if mode == 'plan' and self.enabled:
@@ -591,13 +910,9 @@ class OrchestratorWebBackend:
                 source_label = '集群离线，已降级为标准拓扑快照'
         else:
             snapshot, catalog = _default_fixture_snapshot(), build_r3_catalog()
-        obs_ms = (time.perf_counter() - t_obs) * 1000.0
+        obs_ms = round((time.perf_counter() - t_obs) * 1000.0, 2)
         p_sum, p_det = _format_perception_details(snapshot, source_label)
-        self._update_stage(job_id, 'perceive', status='done', summary=p_sum, elapsed_ms=obs_ms, details=p_det)
 
-        # ② 方案规划与校验
-        self._update_stage(job_id, 'plan', status='running', summary='正在解析意图并执行 6 项确定性校验…', phase='plan')
-        t_plan = time.perf_counter()
         msgs = tuple(UserMessageRecord(id=f'm{i}', text=t) for i, t in enumerate(messages, start=1))
         intent_in = IntentInput(
             input_ref=make_ref('r3-intent-in', {'messages': messages}),
@@ -614,27 +929,35 @@ class OrchestratorWebBackend:
             observation=snapshot,
         )
         outcome = plan_with_repair(model_in, self._make_provider(provider_name))
-        plan_ms = (time.perf_counter() - t_plan) * 1000.0
-        pl_sum, pl_det, est_load = _format_plan_details(outcome)
+        dec_ms = round(obs_ms + outcome.initial_planning_ms, 2)
+        val_ms = outcome.pre_dispatch_validation_ms
+        dec_sum, dec_det, val_sum, val_det, replan_info, est_load = self._split_plan_and_check_details(outcome, obs_ms, p_sum, p_det)
         val_ok = outcome.validation.status == 'passed' and bool(outcome.proposal.model_output.intents)
+
+        self._update_stage(job_id, 'decision', status='done', summary=dec_sum, elapsed_ms=dec_ms, details=dec_det)
+        with self.lock:
+            self.jobs[job_id]['replan'] = replan_info
 
         if not val_ok:
             self._update_stage(
-                job_id, 'plan', status='fail', summary=pl_sum, elapsed_ms=plan_ms, details=pl_det,
+                job_id, 'validate', status='fail', summary=val_sum, elapsed_ms=val_ms, details=val_det,
                 phase='blocked', topo_load=1.0 if any('capacity' in i.key or '预算' in i.message or '容量' in i.message for i in outcome.validation.issues) else 0.0,
             )
-            self._update_stage(job_id, 'execute', status='skip', summary='校验未通过，已阻止下发')
-            self._update_stage(job_id, 'measure', status='skip', summary='已跳过')
-            self._update_stage(job_id, 'recover', status='skip', summary='集群零变更，无需恢复')
-            total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            for sid in ('dispatch', 'container', 'policy', 'effective'):
+                self._update_stage(job_id, sid, status='skip', summary='校验未通过，已阻止下发')
+            orch_ms = round(dec_ms + val_ms + float(replan_info['elapsedMs']), 2)
             with self.lock:
                 job = self.jobs[job_id]
                 job['status'] = 'blocked'
                 job['passed'] = False
-                job['elapsedMs'] = total_ms
-                job['elapsedText'] = _fmt_ms(total_ms)
+                job['orchestrationLocked'] = True
+                job['orchestrationMs'] = orch_ms
+                job['orchestrationText'] = _fmt_ms(orch_ms)
+                job['elapsedMs'] = orch_ms
+                job['elapsedText'] = _fmt_ms(orch_ms)
                 job['finishedAt'] = _utc_now()
-                job['summaryLines'] = [pl_sum, '集群未做任何变更。']
+                job['summaryLines'] = [val_sum, '集群未做任何变更。']
+                job['callFlow'] = self._build_call_flow(mode=mode, startup_mode=mode, stages=job['stages'], replan=replan_info, orchestration_ms=orch_ms)
                 job['rawReport'] = {
                     'job_id': job_id,
                     'mode': mode,
@@ -644,26 +967,32 @@ class OrchestratorWebBackend:
                     'passed': False,
                     'issues': [i.model_dump(mode='json') for i in outcome.validation.issues],
                     'unresolved': [u.model_dump(mode='json') for u in outcome.proposal.model_output.unresolved],
-                    'elapsed_ms': total_ms,
+                    'elapsed_ms': orch_ms,
                 }
             return
 
-        self._update_stage(job_id, 'plan', status='done', summary=pl_sum, elapsed_ms=plan_ms, details=pl_det)
+        self._update_stage(job_id, 'validate', status='done', summary=val_sum, elapsed_ms=val_ms, details=val_det, topo_load=est_load)
 
         if mode == 'plan':
-            self._update_stage(job_id, 'execute', status='skip', summary='方案确定模式，不下发配置', phase='idle')
-            self._update_stage(job_id, 'measure', status='skip', summary='方案确定模式，不执行测速')
-            self._update_stage(job_id, 'recover', status='skip', summary='集群零变更，无需恢复')
-            total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            for sid in ('dispatch', 'container', 'policy', 'effective'):
+                self._update_stage(job_id, sid, status='skip', summary='方案确定模式，不触碰集群', phase='idle')
+            orch_ms = round(dec_ms + val_ms + float(replan_info['elapsedMs']), 2)
             with self.lock:
                 job = self.jobs[job_id]
                 job['status'] = 'completed'
                 job['passed'] = True
                 job['phase'] = 'idle'
-                job['elapsedMs'] = total_ms
-                job['elapsedText'] = _fmt_ms(total_ms)
+                job['orchestrationLocked'] = True
+                job['orchestrationMs'] = orch_ms
+                job['orchestrationText'] = _fmt_ms(orch_ms)
+                job['elapsedMs'] = orch_ms
+                job['elapsedText'] = _fmt_ms(orch_ms)
                 job['finishedAt'] = _utc_now()
-                job['summaryLines'] = [pl_sum, f'总耗时：{_fmt_ms(total_ms)}（未触碰集群）']
+                job['summaryLines'] = [dec_sum, val_sum, f'编排合计：{_fmt_ms(orch_ms)}（未触碰集群）']
+                job['callFlow'] = self._build_call_flow(
+                    mode='plan', startup_mode='plan', stages=job['stages'], replan=replan_info, orchestration_ms=orch_ms,
+                    raw_summary={'observation_ref': snapshot.ref, 'catalog_ref': catalog.ref, 'proposal_ref': outcome.proposal.ref, 'validation_ref': outcome.validation.ref, 'validation_status': outcome.validation.status},
+                )
                 job['rawReport'] = {
                     'job_id': job_id,
                     'mode': 'plan',
@@ -672,60 +1001,68 @@ class OrchestratorWebBackend:
                     'passed': True,
                     'proposal': outcome.proposal.model_dump(mode='json'),
                     'validation': outcome.validation.model_dump(mode='json'),
-                    'elapsed_ms': total_ms,
+                    'elapsed_ms': orch_ms,
                 }
             return
 
-        # ③ 离线演练：受控仿真调度执行
-        self._update_stage(job_id, 'execute', status='running', summary='正在执行离线波次调度演练…', phase='execute', topo_load=est_load)
-        t_exec = time.perf_counter()
+        # 离线演练（dry_run）：按 6 段映射内存仿真执行
+        self._update_stage(job_id, 'dispatch', status='running', summary='正在展开依赖波次并演练下发…', phase='dispatch', topo_load=est_load)
+        t_disp = time.perf_counter()
         adapter = DryRunFunctionAdapter()
         op_snapshot = execute_proposal(outcome.proposal, outcome.validation, catalog, adapter, origin_kind='controlled_test')
-        exec_ms = (time.perf_counter() - t_exec) * 1000.0
+        disp_ms = round((time.perf_counter() - t_disp) * 1000.0, 2)
         wave_lines = [
             f"第 {t.wave_index + 1} 波次 · {NF_LABELS.get(t.function_id, t.function_id)}（{'成功' if t.status == 'succeeded' else t.status}）"
             for t in op_snapshot.tasks
         ]
         self._update_stage(
-            job_id, 'execute', status='done',
-            summary=f'离线演练完成 {len(op_snapshot.tasks)} 项任务调度',
-            elapsed_ms=exec_ms,
+            job_id, 'dispatch', status='done',
+            summary=f'离线展开并演练 {len(op_snapshot.tasks)} 项编排指令',
+            elapsed_ms=disp_ms,
             details=[{'group': '调度波次（内存仿真）', 'items': wave_lines}],
         )
-
-        # ④ 离线演练：反馈检查
-        self._update_stage(job_id, 'measure', status='running', summary='核对仿真回执与策略覆盖…', phase='measure', topo_load=est_load)
         self._update_stage(
-            job_id, 'measure', status='done',
-            summary='离线演练配置核对通过（未发送真实流量）',
-            elapsed_ms=10.0,
-            details=[{'group': '演练说明', 'items': ['当前为离线演练模式，已验证全部调度依赖与回执结构，未产生真实网络流量。']}],
+            job_id, 'container', status='done',
+            summary='离线仿真实例就绪（无真实 K8s 容器扩缩容）',
+            elapsed_ms=0.0,
+            details=[{'group': '演练说明', 'items': ['离线演练不触发真实 Pod 拉起，容器阶段记 0.00 s。']}],
+        )
+        self._update_stage(
+            job_id, 'policy', status='done',
+            summary=f'仿真生成 {len(op_snapshot.changes)} 项路由与带宽策略变更',
+            elapsed_ms=0.0,
+            details=[{'group': '仿真变更记录', 'items': [f'{c.function_id} ({c.service_id}) → {c.resource_ref}' for c in op_snapshot.changes] or ['无写变更']}],
         )
 
-        # ⑤ 离线演练：逆序恢复
-        self._update_stage(job_id, 'recover', status='running', summary='正在演练逆序撤场…', phase='recover', topo_load=0.0)
-        t_rec = time.perf_counter()
+        t_eff = time.perf_counter()
         recovery = recover_operation(op_snapshot, adapter)
-        rec_ms = (time.perf_counter() - t_rec) * 1000.0
+        eff_ms = round((time.perf_counter() - t_eff) * 1000.0, 2)
         self._update_stage(
-            job_id, 'recover', status='done',
-            summary=f'逆序撤场演练完成（{len(op_snapshot.changes)} 项变更已回收）',
-            elapsed_ms=rec_ms,
-            details=[{'group': '恢复核对', 'items': [f'恢复状态：{recovery.status}', f'回收变更项：{len(op_snapshot.changes)} 项']}],
+            job_id, 'effective', status='done',
+            summary=f'仿真回执与逆序回收校验通过（{len(op_snapshot.changes)} 项）',
+            elapsed_ms=eff_ms,
+            details=[{'group': '生效与回滚演练', 'items': [f'回滚校验状态：{recovery.status}', f'变更闭环项：{len(op_snapshot.changes)} 项']}],
             phase='idle',
             topo_load=0.0,
         )
 
-        total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        orch_ms = round(dec_ms + val_ms + float(replan_info['elapsedMs']) + disp_ms + eff_ms, 2)
         with self.lock:
             job = self.jobs[job_id]
             job['status'] = 'completed'
             job['passed'] = True
             job['phase'] = 'idle'
-            job['elapsedMs'] = total_ms
-            job['elapsedText'] = _fmt_ms(total_ms)
+            job['orchestrationLocked'] = True
+            job['orchestrationMs'] = orch_ms
+            job['orchestrationText'] = _fmt_ms(orch_ms)
+            job['elapsedMs'] = orch_ms
+            job['elapsedText'] = _fmt_ms(orch_ms)
             job['finishedAt'] = _utc_now()
-            job['summaryLines'] = [pl_sum, f'离线演练 {len(op_snapshot.tasks)} 项任务与逆序撤场全部通过', f'总耗时：{_fmt_ms(total_ms)}']
+            job['summaryLines'] = [dec_sum, f'离线演练 {len(op_snapshot.tasks)} 项任务与逆序回滚全部通过', f'编排合计：{_fmt_ms(orch_ms)}']
+            job['callFlow'] = self._build_call_flow(
+                mode='dry_run', startup_mode='dry_run', stages=job['stages'], replan=replan_info, orchestration_ms=orch_ms,
+                raw_summary={'observation_ref': snapshot.ref, 'catalog_ref': catalog.ref, 'proposal_ref': outcome.proposal.ref, 'validation_ref': outcome.validation.ref, 'validation_status': outcome.validation.status},
+            )
             job['rawReport'] = {
                 'job_id': job_id,
                 'mode': 'dry_run',
@@ -734,7 +1071,7 @@ class OrchestratorWebBackend:
                 'passed': True,
                 'operation': op_snapshot.model_dump(mode='json'),
                 'recovery': recovery.model_dump(mode='json'),
-                'elapsed_ms': total_ms,
+                'elapsed_ms': orch_ms,
             }
 
     def _run_live(
@@ -744,47 +1081,110 @@ class OrchestratorWebBackend:
         provider_name: str,
         measure_seconds: int,
         video_path: Path | None,
+        auto_recover: bool,
         t0: float,
     ) -> None:
         plan_blocked = False
         blocked_summary = ''
+        last_p_sum = ''
+        last_p_det: list[dict[str, Any]] = []
+        last_obs_ms = 0.0
 
         def on_progress(event: str, payload: dict[str, Any]) -> None:
-            nonlocal plan_blocked, blocked_summary
+            nonlocal plan_blocked, blocked_summary, last_p_sum, last_p_det, last_obs_ms
             if event == 'perceiving':
-                self._update_stage(job_id, 'perceive', status='running', summary='正在扫描真实三节点集群与网络功能…', phase='perceive')
+                self._update_stage(job_id, 'decision', status='running', summary='正在采集三节点与功能状态并生成方案…', phase='decision')
             elif event == 'perceived':
-                p_sum, p_det = _format_perception_details(payload['snapshot'], '真实三节点集群实时采集')
-                self._update_stage(job_id, 'perceive', status='done', summary=p_sum, elapsed_ms=payload['obs_ms'], details=p_det)
-            elif event == 'planning':
-                self._update_stage(job_id, 'plan', status='running', summary='正在解析业务意图并执行 6 项确定性校验…', phase='plan')
+                last_obs_ms = float(payload.get('obs_ms') or 0.0)
+                last_p_sum, last_p_det = _format_perception_details(payload['snapshot'], '真实三节点集群实时采集')
+                self._update_stage(job_id, 'decision', status='running', summary=f'环境感知完成（{_fmt_ms(last_obs_ms)}），正在生成编排方案…', phase='decision')
             elif event == 'planned':
                 outcome: PlanningOutcome = payload['outcome']
-                pl_sum, pl_det, est_load = _format_plan_details(outcome)
+                dec_ms = float(payload.get('orchestration_decision_ms') or round(last_obs_ms + outcome.initial_planning_ms, 2))
+                val_ms = float(payload.get('pre_dispatch_validation_ms') or outcome.pre_dispatch_validation_ms)
+                dec_sum, dec_det, val_sum, val_det, replan_info, est_load = self._split_plan_and_check_details(outcome, last_obs_ms, last_p_sum, last_p_det)
+                self._update_stage(job_id, 'decision', status='done', summary=dec_sum, elapsed_ms=dec_ms, details=dec_det)
+                with self.lock:
+                    self.jobs[job_id]['replan'] = replan_info
+
                 ok = outcome.validation.status == 'passed' and bool(outcome.validation.preparation_intent_keys)
                 if ok:
-                    self._update_stage(job_id, 'plan', status='done', summary=pl_sum, elapsed_ms=payload['plan_ms'], details=pl_det, topo_load=est_load)
+                    self._update_stage(job_id, 'validate', status='done', summary=val_sum, elapsed_ms=val_ms, details=val_det, topo_load=est_load)
+                    self._update_stage(job_id, 'dispatch', status='running', summary='正在转译 DAG 波次并向 K8s 提交调度请求…', phase='dispatch')
                 else:
                     plan_blocked = True
-                    blocked_summary = pl_sum
+                    blocked_summary = val_sum
                     self._update_stage(
-                        job_id, 'plan', status='fail', summary=pl_sum, elapsed_ms=payload['plan_ms'], details=pl_det,
+                        job_id, 'validate', status='fail', summary=val_sum, elapsed_ms=val_ms, details=val_det,
                         phase='blocked', topo_load=1.0 if any('capacity' in i.key or '预算' in i.message or '容量' in i.message for i in outcome.validation.issues) else 0.0,
                     )
-                    self._update_stage(job_id, 'execute', status='skip', summary='安全校验未通过，已阻止下发')
-                    self._update_stage(job_id, 'measure', status='skip', summary='已跳过')
-                    self._update_stage(job_id, 'recover', status='skip', summary='集群零变更，无需恢复')
+                    for sid in ('dispatch', 'container', 'policy', 'effective'):
+                        self._update_stage(job_id, sid, status='skip', summary='安全校验未通过，已阻止下发')
+            elif event == 'dispatched':
+                sm = str(payload.get('startup_mode') or 'reuse')
+                disp_k8s = payload.get('dispatched_k8s') or {}
+                patched = [v['deployment'] for v in disp_k8s.values() if v.get('patched')]
+                d_sum = (
+                    f"已提交 {len(patched)} 个动态容器拉起指令（{', '.join(patched)}）"
+                    if patched else f"已转译 {len(payload.get('waves') or [])} 个执行波次（命中就绪容器，零扩容请求）"
+                )
+                with self.lock:
+                    self.jobs[job_id]['startupMode'] = sm
+                    self.jobs[job_id]['startupLabel'] = _startup_label(sm)
+                self._update_stage(job_id, 'dispatch', status='done', summary=d_sum, elapsed_ms=float(payload.get('dispatch_ms') or 0.0))
+            elif event == 'awaiting_containers':
+                sm = str(payload.get('startup_mode') or 'reuse')
+                msg = '正在从 0 副本冷启动拉起目标容器至 Ready…' if sm == 'cold_start' else '正在核对运行中热容器就绪状态…'
+                self._update_stage(job_id, 'container', status='running', summary=msg, phase='container')
+            elif event == 'containers_ready':
+                sm = str(payload.get('startup_mode') or 'reuse')
+                acts = payload.get('k8s_actions') or []
+                c_items = [
+                    f"{a.get('deployment')}：{_startup_label('cold_start' if a.get('action') != 'reused' else 'reuse')} @ {NODE_LABELS.get(a.get('target_node') or '', a.get('target_node') or '—')}（Pod IP {a.get('pod_ip') or '—'}）"
+                    for a in acts
+                ]
+                c_sum = (
+                    f"冷启动完成：{len(acts)} 类动态容器已从 0 拉起就绪"
+                    if sm == 'cold_start' else f"实例热复用：{len(acts) or 3} 类目标功能容器直接命中就绪态"
+                )
+                self._update_stage(
+                    job_id, 'container', status='done', summary=c_sum,
+                    elapsed_ms=float(payload.get('image_or_reuse_ms') or 0.0),
+                    details=[{'group': 'K8s 动态容器状态', 'items': c_items or ['使用就绪运行实例']}],
+                )
             elif event == 'executing':
-                self._update_stage(job_id, 'execute', status='running', summary='已占用集群窗口，正在下发 UPF 策略与业务路径…', phase='execute')
+                self._update_stage(job_id, 'policy', status='running', summary='正在写入业务引导路由与 PCF→SMF→PFCP→UPF 带宽策略…', phase='policy')
             elif event == 'measuring':
                 lr = payload.get('live_result') or {}
+                pol_ms = float(payload.get('policy_adjust_ms') or 0.0)
+                eff_ms = float(payload.get('config_effective_ms') or 0.0)
+                orch_total = float(payload.get('orchestration_total_ms') or 0.0)
                 if lr.get('ok', True):
-                    self._update_stage(job_id, 'execute', status='done', summary='UPF 原生保障与业务路径下发完成')
-                    self._update_stage(job_id, 'measure', status='running', summary='正在核验实测速率与边缘视频交付…', phase='measure')
+                    self._update_stage(job_id, 'policy', status='done', summary='引导网关路由与 UPF 原生带宽策略调整完成', elapsed_ms=pol_ms)
+                    self._update_stage(job_id, 'effective', status='done', summary=f'集群只读核验生效，已达 T_end 停表（合计 {_fmt_ms(orch_total)}）', elapsed_ms=eff_ms, phase='post_verify')
+                    with self.lock:
+                        job = self.jobs[job_id]
+                        job['orchestrationLocked'] = True
+                        job['orchestrationMs'] = orch_total
+                        job['orchestrationText'] = _fmt_ms(orch_total)
+                        job['elapsedMs'] = orch_total
+                        job['elapsedText'] = _fmt_ms(orch_total)
+                        if job['postVerification']['enabled']:
+                            job['postVerification']['status'] = 'running'
                 else:
                     errs = [str(e) for e in (lr.get('errors') or []) if e]
-                    err_hint = errs[0][:100] if errs else '下发或撤场未通过'
-                    self._update_stage(job_id, 'execute', status='fail', summary=f'原生保障执行异常：{err_hint}')
+                    err_hint = errs[0][:100] if errs else '策略写入或生效核验未通过'
+                    self._update_stage(job_id, 'policy', status='fail', summary=f'策略调整异常：{err_hint}', elapsed_ms=pol_ms)
+                    self._update_stage(job_id, 'effective', status='fail', summary='未通过生效核验', elapsed_ms=eff_ms)
+
+        k8s_drv: K8sRuntimeDriver | None = None
+        if self.enabled:
+            cfg_p = self.kubeconfig if self.kubeconfig.is_absolute() else (REPO_ROOT / self.kubeconfig)
+            if cfg_p.is_file():
+                try:
+                    k8s_drv = K8sRuntimeDriver(kubeconfig_path=cfg_p)
+                except Exception:
+                    k8s_drv = None
 
         try:
             evidence_dir = WORK_DIR / 'agent-live-evidence' / job_id
@@ -792,50 +1192,132 @@ class OrchestratorWebBackend:
                 messages,
                 provider_name=provider_name,
                 config_path=self.config_path,
-                auto_recover=True,
+                auto_recover=auto_recover,
                 measure_seconds=measure_seconds,
                 video_sample_path=video_path,
                 evidence_dir=evidence_dir,
+                k8s_driver=k8s_drv,
                 on_progress=on_progress,
             )
         except RuntimeError as exc:
             if plan_blocked:
-                total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
                 with self.lock:
                     job = self.jobs[job_id]
+                    dec_e = next((s['elapsedMs'] or 0.0 for s in job['stages'] if s['id'] == 'decision'), 0.0)
+                    val_e = next((s['elapsedMs'] or 0.0 for s in job['stages'] if s['id'] == 'validate'), 0.0)
+                    rep_e = float((job.get('replan') or {}).get('elapsedMs') or 0.0)
+                    orch_ms = round(dec_e + val_e + rep_e, 2) or round((time.perf_counter() - t0) * 1000.0, 2)
                     job['status'] = 'blocked'
                     job['passed'] = False
-                    job['elapsedMs'] = total_ms
-                    job['elapsedText'] = _fmt_ms(total_ms)
+                    job['retentionState'] = 'no_mutation'
+                    job['orchestrationLocked'] = True
+                    job['orchestrationMs'] = orch_ms
+                    job['orchestrationText'] = _fmt_ms(orch_ms)
+                    job['elapsedMs'] = orch_ms
+                    job['elapsedText'] = _fmt_ms(orch_ms)
                     job['finishedAt'] = _utc_now()
                     job['summaryLines'] = [blocked_summary, '集群未做任何变更。']
+                    job['callFlow'] = self._build_call_flow(mode='live', startup_mode='plan', stages=job['stages'], replan=job['replan'], orchestration_ms=orch_ms)
                     job['rawReport'] = {'job_id': job_id, 'mode': 'live', 'provider': provider_name, 'messages': messages, 'passed': False, 'reason': str(exc)[:800]}
                 return
             raise
 
-        # 汇总执行 / 测量 / 撤场详情
         timings = summary.get('timings_ms') or {}
+        ot = summary.get('orchestration_timing') or {}
+        stages_ms = ot.get('stages_ms') or {}
         live_exec = summary.get('live_execution') or {}
         live_ok = bool(live_exec.get('ok'))
+        policy_ok = bool(live_exec['policy_ok']) if 'policy_ok' in live_exec else live_ok
+        eff_ok = bool(live_exec['config_effective_ok']) if 'config_effective_ok' in live_exec else live_ok
+        orch_ok = bool(live_exec['orchestration_ok']) if 'orchestration_ok' in live_exec else live_ok
         live_errors = [str(e) for e in (live_exec.get('errors') or []) if e]
+        post_errors = [str(e) for e in (live_exec.get('post_verify_errors') or []) if e]
+        startup_mode = str(summary.get('startup_mode') or ot.get('startup_mode') or 'reuse')
+        orch_total_ms = float(
+            timings.get('orchestration_total_ms')
+            or timings.get('orchestrate_and_apply_ms')
+            or timings.get('live_apply_and_verify_ms')
+            or 0.0
+        )
+
         waves = summary.get('dag_waves') or []
         wave_items = [
             f"第 {idx + 1} 波次：" + '、'.join(NF_LABELS.get(n['function_id'], n['function_id']) for n in w)
             for idx, w in enumerate(waves)
         ]
-        exec_details = [{'group': '真机下发波次', 'items': wave_items or ['已提交原生保障策略下发']}]
-        if live_errors:
-            exec_details.append({'group': '执行异常详情', 'items': live_errors})
         self._update_stage(
-            job_id, 'execute', status='done' if live_ok else 'fail',
-            summary=(f'完成 {len(waves)} 个波次下发，策略与路径生效' if live_ok
-                     else f"配置下发异常：{(live_errors[0][:120] if live_errors else '原生保障下发或核验未通过')}"),
-            elapsed_ms=timings.get('live_apply_and_verify_ms'),
-            details=exec_details,
+            job_id, 'dispatch', status='done',
+            summary=f'完成 {len(waves)} 个 DAG 波次展开与控制指令下发',
+            elapsed_ms=float(stages_ms.get('dispatch_ms') or timings.get('dispatch_ms') or 0.0),
+            details=[{'group': 'DAG 下发波次', 'items': wave_items or ['已下发编排配置']}],
         )
 
-        meas_items: list[str] = []
-        meas_parts: list[str] = []
+        k8s_acts = summary.get('k8s_lifecycle') or []
+        c_items = [
+            f"{a.get('deployment')}：{_startup_label('cold_start' if a.get('action') != 'reused' else 'reuse')} @ {NODE_LABELS.get(a.get('target_node') or '', a.get('target_node') or '—')}（Pod IP {a.get('pod_ip') or '—'}）"
+            for a in k8s_acts
+        ]
+        self._update_stage(
+            job_id, 'container', status='done',
+            summary=(
+                f"第一次冷启动：{len(k8s_acts)} 类容器从 0 副本拉起至 Ready"
+                if startup_mode == 'cold_start'
+                else f"第二次/实例复用：目标功能容器均已 Ready 直接命中"
+            ),
+            elapsed_ms=float(stages_ms.get('image_or_reuse_ms') or timings.get('image_or_reuse_ms') or 0.0),
+            details=[{'group': '容器拉起与复用明细', 'items': c_items or ['命中运行中功能实例']}],
+        )
+
+        qos_steps = live_exec.get('steps') or []
+        action_labels = {'created': '新建策略', 'updated': '撤旧建新调整', 'reused': '幂等复用既有策略'}
+        pol_items = [
+            f"{str(st.get('slot', '')).upper()} 原生保障（{action_labels.get(st.get('policy_action', 'created'), '已配置')}）：min={st.get('min_mbps')} / max={st.get('max_mbps')} Mbps → 队列 {st.get('class_id') or '已分配'}（单步 {st.get('apply_elapsed_ms', 0):.1f} ms）"
+            for st in qos_steps
+        ]
+        for sc in live_exec.get('steer_checks') or []:
+            pol_items.append(f"业务引导（{str(sc.get('slot') or '').upper()}）：网关 {sc.get('gateway_instance')} → 目标域 {sc.get('target_location')} ({sc.get('data_endpoint')})")
+        pol_details = [{'group': '策略写入与调整明细', 'items': pol_items or ['已提交原生保障策略']}]
+        if live_errors:
+            pol_details.append({'group': '执行异常详情', 'items': live_errors})
+
+        pol_ms = float(
+            stages_ms.get('policy_adjust_ms')
+            if 'policy_adjust_ms' in stages_ms
+            else (timings.get('policy_adjust_ms') if 'policy_adjust_ms' in timings else (timings.get('live_apply_and_verify_ms') or 0.0))
+        )
+        eff_ms = float(stages_ms.get('config_effective_ms') or timings.get('config_effective_ms') or 0.0)
+
+        self._update_stage(
+            job_id, 'policy', status='done' if policy_ok else 'fail',
+            summary=(
+                '引导转发路由与 UPF 原生 QoS 策略写入完成'
+                if policy_ok else f"策略调整异常：{(live_errors[0][:120] if live_errors else '原生保障下发未通过')}"
+            ),
+            elapsed_ms=pol_ms,
+            details=pol_details,
+        )
+
+        eff_classes = live_exec.get('effective_classes') or live_exec.get('after_classes') or []
+        committed_k = live_exec.get('committed_kbps')
+        headroom_k = live_exec.get('headroom_kbps')
+        eff_items = [f'编排计时终点 T_end 已锁定：合计 {_fmt_ms(orch_total_ms)}（{_startup_label(startup_mode)}）']
+        if eff_classes:
+            eff_items.append(f"OAI UPF 活跃队列：{', '.join(eff_classes)}")
+        if committed_k is not None and headroom_k is not None:
+            eff_items.append(f'共享下行预算：已预留 {committed_k / 1000.0:.2f} Mbps / 剩余 {headroom_k / 1000.0:.2f} Mbps')
+        self._update_stage(
+            job_id, 'effective', status='done' if eff_ok else 'fail',
+            summary=(
+                f'集群配置已核验生效（编排停表合计 {_fmt_ms(orch_total_ms)}）'
+                if eff_ok else '配置生效核验未通过'
+            ),
+            elapsed_ms=eff_ms,
+            details=[{'group': '集群生效核验（T_end 停表）', 'items': eff_items}],
+            phase='idle',
+        )
+
+        # ---- 停表（T_end）之后的附加业务验证（严格不计入编排耗时） ----
+        post_items: list[str] = []
         topo_metrics: dict[str, float] = {}
         for m in live_exec.get('measurements') or []:
             slot = str(m.get('slot', '')).upper()
@@ -843,62 +1325,168 @@ class OrchestratorWebBackend:
             conc = '达标' if m.get('conclusion') == 'met' else str(m.get('conclusion', '待确认'))
             if mbps is not None:
                 val = round(float(mbps), 2)
-                meas_items.append(f'{slot} 下行实测：{float(mbps):.3f} Mbps（{conc}）')
-                meas_parts.append(f'{slot} {val:.2f} Mbps')
+                post_items.append(f'{slot} 下行实测：{float(mbps):.3f} Mbps（{conc}，测速耗时不计入编排）')
                 if slot == 'UE1':
                     topo_metrics['ue1Mbps'] = val
                 elif slot == 'UE2':
                     topo_metrics['ue2Mbps'] = val
-        with self.lock:
-            self.jobs[job_id]['topoMetrics'] = topo_metrics
+            elif m.get('error'):
+                post_items.append(f"{slot} 后置测速异常：{str(m['error'])[:120]}（不计入编排耗时）")
+        for pe in post_errors:
+            if not any(pe[:40] in item for item in post_items):
+                post_items.append(f'后置测速异常：{pe[:120]}（不计入编排耗时）')
         video_e2e = summary.get('video_e2e')
         if video_e2e is not None:
             if video_e2e.get('skipped'):
-                meas_items.append(f"边缘视频处理与 UE1 接收：已跳过（{video_e2e.get('reason', '前置步骤未通过')}）")
+                post_items.append(f"边缘视频传输核验：已跳过（{video_e2e.get('reason', '前置步骤未通过')}）")
             else:
                 v_ok = bool(video_e2e.get('passed'))
-                meas_items.append(f"边缘视频处理与 UE1 接收：{'通过' if v_ok else '未通过'}")
-        if not meas_items:
-            if live_ok:
-                meas_items.append('本次未启用发流测速，已完成策略安装与状态核对。')
-            else:
-                meas_items.append('因配置下发阶段异常，未进入有效业务实测。')
-        self._update_stage(
-            job_id, 'measure', status='done' if summary.get('passed') else ('skip' if (not live_ok and not meas_parts) else 'fail'),
-            summary='实测结果：' + (' / '.join(meas_parts) if meas_parts else ('全部通过' if summary.get('passed') else '存在未达标或未执行项')),
-            details=[{'group': '实测与核验', 'items': meas_items}],
-        )
+                post_items.append(f"边缘视频传输与 UE1 接收：{'通过' if v_ok else '未通过'}（业务传输耗时不计入编排）")
 
+        excl_ms = (ot.get('excluded_post_verification_ms') or {})
         restored = bool(live_exec.get('baseline_restored', True))
-        self._update_stage(
-            job_id, 'recover', status='done' if restored else 'fail',
-            summary='策略已逆序撤回，共享带宽归零，核心网零重启' if restored else '撤场存在待确认项，请查看报告',
-            details=[{'group': '撤场核对', 'items': [
-                f"基线恢复：{'100% 已归零复原' if restored else '待核查'}",
-                f"编排与核验总耗时：{_fmt_ms(timings.get('orchestrate_and_apply_ms'))}",
-            ]}],
-            phase='idle',
-            topo_load=0.0,
-        )
+        retained_now = bool(live_exec.get('retained', not auto_recover)) and orch_ok
+        res_policies = live_exec.get('resident_policies') or []
 
-        total_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-        summary_lines = [f'总耗时：{_fmt_ms(total_ms)}']
-        if not live_ok:
+        summary_lines = [
+            f'编排合计耗时（T_start → T_end）：{_fmt_ms(orch_total_ms)} · {_startup_label(startup_mode)}',
+        ]
+        with self.lock:
+            rep = self.jobs[job_id].get('replan') or {}
+            if rep.get('triggered'):
+                summary_lines.append(f"局部重规划（独立单列）：{_fmt_ms(rep.get('elapsedMs'))}（{rep.get('rounds')} 轮）")
+        if not orch_ok:
             err_msg = live_errors[0][:140] if live_errors else '原生保障下发或核验未通过'
             summary_lines.append(f'原生保障阶段异常：{err_msg}')
-        summary_lines.extend(meas_items)
-        if not restored:
+        if post_items:
+            summary_lines.extend(post_items)
+        if auto_recover and not restored:
             summary_lines.append('撤场告警：UPF 队列基线未完全恢复，请查看导出报告。')
+
         with self.lock:
+            if retained_now:
+                comm_mbps = round(sum(float(p.get('committed_mbps') or 0.0) for p in res_policies), 2)
+                if comm_mbps == 0.0 and committed_k is not None:
+                    comm_mbps = round(float(committed_k) / 1000.0, 2)
+                self.resident_state = {
+                    'active': True,
+                    'committedMbps': comm_mbps,
+                    'limitMbps': 10.0,
+                    'policies': res_policies,
+                    'updatedAt': _utc_now(),
+                }
+            elif auto_recover and restored:
+                self.resident_state = {
+                    'active': False,
+                    'committedMbps': 0.0,
+                    'limitMbps': 10.0,
+                    'policies': [],
+                    'updatedAt': _utc_now(),
+                }
+
             job = self.jobs[job_id]
+            job['topoMetrics'] = topo_metrics
+            job['startupMode'] = startup_mode
+            job['startupLabel'] = _startup_label(startup_mode)
             job['status'] = 'completed' if summary.get('passed') else 'failed'
             job['passed'] = bool(summary.get('passed'))
             job['phase'] = 'idle'
-            job['elapsedMs'] = total_ms
-            job['elapsedText'] = _fmt_ms(total_ms)
+            job['orchestrationLocked'] = True
+            job['orchestrationMs'] = orch_total_ms
+            job['orchestrationText'] = _fmt_ms(orch_total_ms)
+            job['elapsedMs'] = orch_total_ms
+            job['elapsedText'] = _fmt_ms(orch_total_ms)
+            job['postVerification'] = {
+                'enabled': bool(post_items),
+                'status': 'done' if summary.get('passed') else ('fail' if post_items else 'idle'),
+                'items': post_items,
+                'iperfMs': float(excl_ms.get('iperf_ms') or 0.0),
+                'videoMs': float(excl_ms.get('video_e2e_ms') or 0.0),
+                'cleanupMs': float(excl_ms.get('cleanup_ms') or 0.0),
+            }
+            if auto_recover:
+                job['retentionState'] = 'reset' if restored else 'reset_warn'
+            else:
+                job['retentionState'] = 'pending_choice' if retained_now else 'no_mutation'
             job['finishedAt'] = _utc_now()
             job['summaryLines'] = summary_lines
+            job['callFlow'] = self._build_call_flow(
+                mode='live', startup_mode=startup_mode, stages=job['stages'],
+                replan=job['replan'], orchestration_ms=orch_total_ms, raw_summary=summary,
+            )
             job['rawReport'] = summary
+
+    def lifecycle_action(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """请求完成后的双选项操作：保留运行态（retain） vs 有序撤场归零（reset），以及清空会话视图（clear_session）。"""
+        if not isinstance(payload, dict):
+            raise ValueError('请求体必须为 JSON 对象。')
+        action = payload.get('action')
+        job_id = payload.get('jobId')
+        if action not in ('retain', 'reset', 'clear_session'):
+            raise ValueError('action 须为 retain、reset 或 clear_session。')
+
+        with self.lock:
+            if self.active_job_id and self.jobs[self.active_job_id]['status'] == 'running':
+                raise RuntimeError('当前有编排任务正在运行，请等待完成后再操作。')
+
+            if action == 'clear_session':
+                self.session_job_ids.clear()
+                self.active_job_id = None
+                return {'ok': True, 'action': 'clear_session', 'message': '已清空当前会话消息列表（集群运行态未变更）。', 'state': self.state()}
+
+            if action == 'retain':
+                target = self.jobs.get(job_id) if isinstance(job_id, str) else None
+                if target is not None:
+                    target['retentionState'] = 'retained'
+                self.resident_state['active'] = True
+                self.resident_state['updatedAt'] = _utc_now()
+                return {
+                    'ok': True,
+                    'action': 'retain',
+                    'message': '已保留当前运行态（测试流量已停止，功能容器与生效策略保持驻留，可继续测试实例复用或叠加新业务）。',
+                    'job': self._job_public(target) if target else None,
+                    'resident': dict(self.resident_state),
+                }
+
+        # action == 'reset'：执行有序撤场归零（逆序撤回 UPF 策略与绑定 + 将动态 K8s 容器缩容回 0 副本休眠态）
+        if not self.enabled:
+            raise RuntimeError('归档回放模式禁止执行集群撤场操作。')
+
+        k8s_drv: K8sRuntimeDriver | None = None
+        cfg_p = self.kubeconfig if self.kubeconfig.is_absolute() else (REPO_ROOT / self.kubeconfig)
+        if cfg_p.is_file():
+            k8s_drv = K8sRuntimeDriver(kubeconfig_path=cfg_p)
+
+        reset_res = reset_live_environment(k8s_driver=k8s_drv, scale_down_containers=(k8s_drv is not None))
+        with self.lock:
+            for jid in self.session_job_ids:
+                j = self.jobs.get(jid)
+                if j and j.get('retentionState') in ('pending_choice', 'retained'):
+                    j['retentionState'] = 'reset'
+            if isinstance(job_id, str) and job_id in self.jobs:
+                self.jobs[job_id]['retentionState'] = 'reset'
+            self.resident_state = {
+                'active': False,
+                'committedMbps': 0.0,
+                'limitMbps': 10.0,
+                'policies': [],
+                'updatedAt': _utc_now(),
+            }
+            target = self.jobs.get(job_id) if isinstance(job_id, str) else None
+
+        k8s_st = self.k8s_status()
+        scaled_cnt = len(reset_res.get('k8s_scaled_down') or [])
+        wd_cnt = sum(1 for c in (reset_res.get('assure_reset', {}).get('cleanup') or []) if c.get('action') == 'withdraw')
+        return {
+            'ok': bool(reset_res.get('ok')),
+            'action': 'reset',
+            'elapsedMs': reset_res.get('elapsed_ms'),
+            'message': f"有序撤场归零完成：已逆序撤回 {wd_cnt} 条 UPF 带宽策略，{scaled_cnt} 类动态容器已缩回 0 副本休眠基线（耗时 {_fmt_ms(reset_res.get('elapsed_ms'))}）。",
+            'job': self._job_public(target) if target else None,
+            'resident': dict(self.resident_state),
+            'k8s': k8s_st,
+            'detail': reset_res,
+        }
 
     # ---- K8s 动态容器只读查询与受控启停/迁移 ----
     def _k8s_driver(self) -> K8sRuntimeDriver:
