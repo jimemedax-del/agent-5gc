@@ -540,7 +540,7 @@
   container-type: inline-size;
 }
 .cf-grid {
-  --trace-columns: minmax(200px, 28%) minmax(0, 1fr);
+  --trace-columns: minmax(244px, 28%) minmax(0, 1fr);
 }
 .cf-header,
 .cf-row {
@@ -691,7 +691,7 @@
   overflow-wrap: anywhere;
 }
 
-@container (max-width: 600px) {
+@container (max-width: 660px) {
   .cf-grid {
     --trace-columns: minmax(0, 1fr);
   }

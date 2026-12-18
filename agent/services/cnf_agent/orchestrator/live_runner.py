@@ -12,9 +12,11 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path, PurePosixPath
 import subprocess
 import sys
+import threading
 import time
 from typing import Any, Callable
 from uuid import uuid4
@@ -29,11 +31,62 @@ from .live_payloads import measurement_sample_from_evidence
 from .perception import ClusterPerceptor
 from .planner import DeepSeekPlanner, RuleBaselinePlanner, plan_with_repair
 from .scheduler import build_execution_dag
+from .remote_assure_exec import TRACE_OPS
 
 UE_MAP = {key: tuple(value) for key, value in runtime_configuration().section('live')['ue_map'].items()}
 REMOTE_EXEC_SCRIPT = Path(__file__).with_name('remote_assure_exec.py')
 REPO_ROOT = Path(__file__).resolve().parents[3]
 FID_TO_K8S_KIND = {meta['function_id']: kind for kind, meta in FUNCTION_DEPLOYMENTS.items()}
+
+
+def _run_bridge(command, cfg, remote_source, timeout, on_signal=None, **kwargs):
+    """Keep the remote result on stdout. Drain live metadata separately during execution."""
+    payload = f"CFG = {dict(cfg, control_trace=bool(on_signal))!r}\n" + remote_source
+    options = dict(input=payload, text=True, encoding='utf-8', errors='replace', timeout=timeout, **kwargs)
+    if not on_signal:
+        return subprocess.run(command, capture_output=True, **options)
+
+    errors = []
+    targets = cfg.get('targets', [])
+    read_fd, write_fd = os.pipe()
+
+    def receive():
+        with os.fdopen(read_fd, 'r', encoding='utf-8', errors='replace') as stream:
+            for line in stream:
+                if not line.startswith('CNF-CONTROL '):
+                    if len(errors) < 64:
+                        errors.append(line[:2048])
+                    continue
+                try:
+                    row = json.loads(line[12:])
+                    op, phase, seq, idx, code = (row[k] for k in ('op', 'phase', 'seq', 'index', 'status'))
+                    if (op not in TRACE_OPS or phase not in ('send', 'reply', 'error')
+                            or type(seq) is not int or not 1 <= seq <= 4096 or type(idx) is not int
+                            or not -1 <= idx < len(targets)
+                            or code is not None and (type(code) is not int or not 100 <= code <= 599)):
+                        continue
+                    stamp = datetime.fromisoformat(row['at'].replace('Z', '+00:00'))
+                    if not stamp.tzinfo:
+                        continue
+                    target = targets[idx] if idx >= 0 else {}
+                    if op in ('health', 'recheck') and len(cfg.get('steer_targets', [])) == 1:
+                        target = cfg['steer_targets'][0]
+                    on_signal(dict(op=op, phase=phase, seq=seq, status=code, at=stamp.isoformat(),
+                                   slot=target.get('slot') or '', service=target.get('planned_service_id') or
+                                   (target.get('service_id', '') if op in ('health', 'recheck') else '')))
+                except Exception:
+                    # An invalid observation must not interrupt the executor or block its pipe.
+                    continue
+
+    reader = threading.Thread(target=receive, name='control-receipts', daemon=True)
+    reader.start()
+    try:
+        result = subprocess.run(command, stdout=subprocess.PIPE, stderr=write_fd, **options)
+    finally:
+        os.close(write_fd)
+        reader.join(timeout=2)
+    result.stderr = ''.join(errors)
+    return result
 
 
 def run_live_agent_chain(
@@ -220,18 +273,14 @@ def run_live_agent_chain(
             'measure_seconds': measure_seconds,
             'auto_recover': auto_recover,
         }
-        payload_script = f'CFG = {remote_cfg!r}\n' + remote_source
-        completed = subprocess.run(
+        completed = _run_bridge(
             [
                 'ssh', '-T', '-o', 'BatchMode=yes',
                 '-o', 'ConnectTimeout=25', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3',
                 runtime.section('cluster')['ssh_host'], 'python3', '-',
             ],
-            input=payload_script,
-            capture_output=True,
-            text=True,
-            encoding='utf-8',
-            errors='replace',
+            remote_cfg, remote_source,
+            on_signal=(lambda row: _emit('control_signal', row)) if on_progress else None,
             timeout=max(240.0, measure_seconds + 180.0),
             **kwargs,
         )
@@ -407,6 +456,7 @@ def reset_live_environment(
     *,
     k8s_driver: K8sRuntimeDriver | None = None,
     scale_down_containers: bool = True,
+    on_signal: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """有序撤场归零：逆序撤回全部驻留 UPF 策略与绑定，并将动态功能容器缩容回 0 副本休眠基线。"""
     runtime = runtime_configuration()
@@ -434,18 +484,13 @@ def reset_live_environment(
             'window': getattr(window, 'evidence', None),
             'targets': [],
         }
-        payload_script = f'CFG = {remote_cfg!r}\n' + remote_source
-        completed = subprocess.run(
+        completed = _run_bridge(
             [
                 'ssh', '-T', '-o', 'BatchMode=yes',
                 '-o', 'ConnectTimeout=25', '-o', 'ServerAliveInterval=10', '-o', 'ServerAliveCountMax=3',
                 runtime.section('cluster')['ssh_host'], 'python3', '-',
             ],
-            input=payload_script,
-            capture_output=True,
-            text=True,
-            encoding='utf-8',
-            errors='replace',
+            remote_cfg, remote_source, on_signal=on_signal,
             timeout=180.0,
             **kwargs,
         )

@@ -19,12 +19,12 @@
   };
   const LANE_X = { agent: 10, k8s: 30, steer: 50, pcf_smf: 70, upf: 90 };
   const TRACE_STAGE_NAMES = {
-    decision: "编排决策", validate: "下发前校验", dispatch: "提交容器调度",
-    container: "等待容器就绪", policy: "配置业务参数", effective: "核验配置生效",
+    decision: "编排决策", validate: "下发前校验", ...serviceStageNames, effective: "核验配置生效",
   };
   const DETAIL_STAGE_TITLES = {
     dispatch: `③ ${TRACE_STAGE_NAMES.dispatch}`,
-    container: `④ ${TRACE_STAGE_NAMES.container}（拉取或者复用镜像）`,
+    container: `④ ${TRACE_STAGE_NAMES.container}`,
+    policy: `⑤ ${TRACE_STAGE_NAMES.policy}`,
   };
   const TRACE_LABELS = {
     decision: "模型 / 规则", validate: "6 项规则", dispatch: "Deployment PATCH",
@@ -43,6 +43,7 @@
   let tickTimer = null;
   let pollFailCount = 0;
   let modalShownForJobId = null;
+  let pendingResult = null;
   let selectedStepId = "cf-decision";
   const openStages = new Set();
 
@@ -80,7 +81,7 @@
       { id: "validate", index: 2, title: "② 下发前校验", status: "idle", summary: "待执行 6 项确定性约束校验", elapsedMs: null, details: [] },
       { id: "dispatch", index: 3, title: DETAIL_STAGE_TITLES.dispatch, status: "idle", summary: "待展开 DAG 波次并向 K8s 提交目标状态", elapsedMs: null, details: [] },
       { id: "container", index: 4, title: DETAIL_STAGE_TITLES.container, status: "idle", summary: "待判定 0→1 冷启动拉起或热实例复用", elapsedMs: null, details: [] },
-      { id: "policy", index: 5, title: "⑤ 配置业务参数", status: "idle", summary: "待配置 UE 下行带宽", elapsedMs: null, details: [] },
+      { id: "policy", index: 5, title: DETAIL_STAGE_TITLES.policy, status: "idle", summary: "待配置 UE 下行带宽", elapsedMs: null, details: [] },
       { id: "effective", index: 6, title: "⑥ 配置生效", status: "idle", summary: "待集群只读核验生效（到达 T_end 停表）", elapsedMs: null, details: [] },
     ];
   }
@@ -90,9 +91,9 @@
     return [
       { id: "cf-decision", stageIndex: "①", stageId: "decision", from: "agent", to: "agent", kind: "self", protocol: "Perception + LLM/Rule", title: "编排决策（感知 + 首轮方案生成）", subtitle: map.decision?.summary, elapsedMs: map.decision?.elapsedMs, status: map.decision?.status || "idle", evidence: { title: "① 编排决策证据", badge: fmtMs(map.decision?.elapsedMs), rows: ["等待提交量化业务需求起表（T_start）"], details: map.decision?.details || [] } },
       { id: "cf-validate", stageIndex: "②", stageId: "validate", from: "agent", to: "agent", kind: "self", protocol: "Deterministic Gate (6 Rules)", title: "下发前确定性安全校验", subtitle: map.validate?.summary, elapsedMs: map.validate?.elapsedMs, status: map.validate?.status || "idle", evidence: { title: "② 下发前校验回执", badge: fmtMs(map.validate?.elapsedMs), rows: ["核验引用绑定、新鲜度、来源、完整性、目录依赖与 10M 共享预算"], details: map.validate?.details || [] } },
-      { id: "cf-dispatch", stageIndex: "③", stageId: "dispatch", from: "agent", to: "k8s", kind: "call", protocol: "DAG + AppsV1 PATCH", title: "编排指令转译与下发", subtitle: map.dispatch?.summary, elapsedMs: map.dispatch?.elapsedMs, status: map.dispatch?.status || "idle", evidence: { title: "③ 下发指令证据", badge: fmtMs(map.dispatch?.elapsedMs), rows: ["展开拓扑波次并向 K8s 控制面提交 Deployment 目标状态"], details: map.dispatch?.details || [] } },
-      { id: "cf-container", stageIndex: "④", stageId: "container", from: "k8s", to: "agent", kind: "return", protocol: "Pod Readiness (0→1 / 1/1)", title: "拉镜像或复用", subtitle: map.container?.summary, elapsedMs: map.container?.elapsedMs, status: map.container?.status || "idle", evidence: { title: "④ 容器拉起或复用证据", badge: fmtMs(map.container?.elapsedMs), rows: ["区分第一次 0 副本冷启动拉起与第二次热实例直接复用"], details: map.container?.details || [] } },
-      { id: "cf-policy", stageIndex: "⑤", stageId: "policy", from: "agent", to: "upf", via: ["steer", "pcf_smf"], kind: "call", protocol: "HTTP 健康检查 + N5/N4 PFCP", title: "配置业务参数", subtitle: map.policy?.summary, elapsedMs: map.policy?.elapsedMs, status: map.policy?.status || "idle", evidence: { title: "⑤ 参数配置证据", badge: fmtMs(map.policy?.elapsedMs), rows: ["配置 UE 下行带宽"], details: map.policy?.details || [] } },
+      { id: "cf-dispatch", stageIndex: "③", stageId: "dispatch", from: "agent", to: "k8s", kind: "call", protocol: "DAG + AppsV1 PATCH", title: TRACE_STAGE_NAMES.dispatch, subtitle: map.dispatch?.summary, elapsedMs: map.dispatch?.elapsedMs, status: map.dispatch?.status || "idle", evidence: { title: "③ 下发指令证据", badge: fmtMs(map.dispatch?.elapsedMs), rows: ["展开拓扑波次并向 K8s 控制面提交 Deployment 目标状态"], details: map.dispatch?.details || [] } },
+      { id: "cf-container", stageIndex: "④", stageId: "container", from: "k8s", to: "agent", kind: "return", protocol: "Pod Readiness (0→1 / 1/1)", title: TRACE_STAGE_NAMES.container, subtitle: map.container?.summary, elapsedMs: map.container?.elapsedMs, status: map.container?.status || "idle", evidence: { title: "④ 容器拉起或复用证据", badge: fmtMs(map.container?.elapsedMs), rows: ["区分第一次 0 副本冷启动拉起与第二次热实例直接复用"], details: map.container?.details || [] } },
+      { id: "cf-policy", stageIndex: "⑤", stageId: "policy", from: "agent", to: "upf", via: ["steer", "pcf_smf"], kind: "call", protocol: "HTTP 健康检查 + N5/N4 PFCP", title: TRACE_STAGE_NAMES.policy, subtitle: map.policy?.summary, elapsedMs: map.policy?.elapsedMs, status: map.policy?.status || "idle", evidence: { title: "⑤ 参数配置证据", badge: fmtMs(map.policy?.elapsedMs), rows: ["配置 UE 下行带宽"], details: map.policy?.details || [] } },
       { id: "cf-effective", stageIndex: "⑥", stageId: "effective", from: "upf", to: "agent", via: ["k8s", "steer"], kind: "return", protocol: "Read-only HTB Verify", title: "配置集群生效核验（T_end 停表）", subtitle: map.effective?.summary, elapsedMs: map.effective?.elapsedMs, status: map.effective?.status || "idle", evidence: { title: "⑥ 配置生效核验证据", badge: fmtMs(map.effective?.elapsedMs), rows: ["只读确认容器 Ready、路由激活且 UPF 策略 installed 即停表"], details: map.effective?.details || [] } },
     ];
   }
@@ -289,7 +290,7 @@
       return job.callFlow.steps.map((step) => {
         if (step.stageId === "policy") return {
           ...step,
-          title: "配置业务参数",
+          title: TRACE_STAGE_NAMES.policy,
           subtitle: policy?.summary ?? step.subtitle,
           protocol: "HTTP 健康检查 + N5/N4 PFCP",
           evidence: { ...step.evidence, title: "⑤ 参数配置证据", details: policy?.details ?? step.evidence?.details },
@@ -419,7 +420,7 @@
           <button type="button" class="agent-stage-head" data-stage-toggle="${esc(st.id)}">
             <div class="agent-stage-left">
               <span class="${stageDotClass(st.status)}"></span>
-              <span class="agent-stage-title">${esc(DETAIL_STAGE_TITLES[st.id] || st.title)}</span>
+              <span class="agent-stage-title"${st.id === "container" ? ' title="拉取或者复用镜像"' : ""}>${esc(DETAIL_STAGE_TITLES[st.id] || st.title)}</span>
               <span class="agent-stage-sum">${esc(st.summary || "待运行")}</span>
             </div>
             <div class="agent-stage-right">
@@ -501,7 +502,7 @@
         ...job,
         stages: job.stages.map((stage) => stage.id === "policy" ? {
           ...stage,
-          title: "⑤ 配置业务参数",
+          title: DETAIL_STAGE_TITLES.policy,
           summary: stage.status === "done" ? "UE 下行带宽配置完成"
             : stage.status === "running" ? "正在配置 UE 下行带宽…"
             : stage.summary?.replace("策略调整异常", "业务参数配置异常"),
@@ -562,10 +563,19 @@
 
     if (isLivePoll && job.status !== "running" && modalShownForJobId !== job.id) {
       modalShownForJobId = job.id;
-      openFinishDialog(job);
+      // A modal in the hidden agent view would block interaction with the topology.
+      if ($("#agent-view").classList.contains("active")) openFinishDialog(job);
+      else pendingResult = job;
       refreshK8s();
     }
   }
+
+  document.addEventListener("agent-view-open", () => {
+    if (!pendingResult) return;
+    const job = pendingResult;
+    pendingResult = null;
+    openFinishDialog(job);
+  });
 
   function openFinishDialog(job) {
     const dlg = $("#agent-finish-dialog");
@@ -582,7 +592,7 @@
 
     const stageLines = (job.stages || [])
       .filter((s) => s.elapsedMs != null)
-      .map((s) => `${s.title}：${fmtMs(s.elapsedMs)}`);
+      .map((s) => `${DETAIL_STAGE_TITLES[s.id] || s.title}：${fmtMs(s.elapsedMs)}`);
     const lines = [
       ...(job.summaryLines || []),
       ...(stageLines.length ? [`六段明细：${stageLines.join(" ｜ ")}`] : []),
@@ -601,14 +611,33 @@
     if (!dlg.open) dlg.showModal();
   }
 
+  // Only live polling publishes progress. Selecting a saved run must never
+  // change the live topology or start a new observation.
+  function runMetadata(job) {
+    return {id:job.id, turnIndex:job.turnIndex, startedAt:job.createdAt,
+      finishedAt:job.finishedAt, status:job.status, retentionState:job.retentionState,
+      stages:(job.stages || []).map(({id,status,elapsedMs}) => ({id,status,elapsedMs}))};
+  }
+  function publishProgress(job, submitted = false) {
+    if (job?.mode !== "live") return;
+    const stage = job.stages?.find(s => s.status === "running");
+    document.dispatchEvent(new CustomEvent("network-progress", {detail: {
+      ...runMetadata(job), submitted, running:job.status === "running", passed:job.passed,
+      stage:stage?.id || job.phase, index:stage?.index, total:job.stages?.length,
+    }}));
+  }
+
   async function refreshState() {
     try {
       backend = await api("/api/agent/state");
+      document.dispatchEvent(new CustomEvent("network-jobs", {detail:
+        (backend.turns || []).filter(job => job.mode === "live").map(runMetadata)}));
       if (Array.isArray(backend.turns) && backend.turns.length) {
         sessionTurns = backend.turns;
       }
       renderSavedList(backend.saved);
       if (backend.activeJob && backend.activeJob.status === "running") {
+        publishProgress(backend.activeJob);
         syncJobToUI(backend.activeJob, false);
         startPolling(backend.activeJob.id);
       } else if (sessionTurns.length && !currentJob) {
@@ -666,6 +695,7 @@
     async function pollOnce() {
       try {
         const job = await api(`/api/agent/jobs/${jobId}`);
+        publishProgress(job);
         pollFailCount = 0;
         syncJobToUI(job, true);
         if (job.status !== "running") {
@@ -877,6 +907,7 @@
       selectedStepId = "cf-decision";
       modalShownForJobId = null;
       const job = await api("/api/agent/run", payload, "POST");
+      publishProgress(job, true);
       syncJobToUI(job, false);
       startPolling(job.id);
     } catch (err) {

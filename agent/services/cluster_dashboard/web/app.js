@@ -104,7 +104,7 @@ const stateText = (s) =>
 let state = null,
   data = null,
   view = "overview",
-  topologyMode = "business",
+  topologyMode = "user",
   resourceMode = "pods",
   namespace = "",
   search = "",
@@ -148,6 +148,11 @@ function toast(text) {
 function switchView(name) {
   if (!["overview", "topology", "agent", "resources", "health", "guide"].includes(name))
     name = "overview";
+  if (view === "topology" && name !== view) {
+    stopNetworkPlay();
+    net.request++;
+    setNetworkExpanded(false);
+  }
   view = name;
   $$(".view").forEach((e) =>
     e.classList.toggle("active", e.id === `${name}-view`),
@@ -163,8 +168,8 @@ function switchView(name) {
       "运行总览",
     ],
     topology: [
-      "连接，有迹可循",
-      "沿着功能关系理解业务路径，点击节点查看实际资源与观测证据。",
+      "网络拓扑",
+      "查看业务流量与控制信令，回溯每一次网络变化。",
       "网络拓扑",
     ],
     resources: [
@@ -189,6 +194,14 @@ function switchView(name) {
   $("#breadcrumb-current").textContent = crumb;
   history.replaceState(null, "", `#${name}`);
   if (data) renderCurrent();
+  if (name === "topology") {
+    renderTopology();
+    netPoll();
+  }
+  if (name === "agent") {
+    if (net.progress && !net.progress.running) net.progress = null;
+    document.dispatchEvent(new Event("agent-view-open"));
+  }
   window.scrollTo({ top: 0, behavior: "instant" });
 }
 
@@ -578,68 +591,973 @@ function serviceMap() {
   return out + "</svg>";
 }
 
-function controlMap() {
-  const locations = {
-    gNB: [35, 180],
-    AMF: [255, 180],
-    SMF: [495, 180],
-    UPF: [835, 180],
-    AUSF: [255, 335],
-    UDM: [495, 335],
-    UDR: [735, 335],
-    PCF: [495, 50],
-    NRF: [255, 50],
-    NSSF: [35, 50],
-    NEF: [735, 50],
-    CHF: [735, 465],
-    MongoDB: [495, 465],
-  };
-  const refs = [
-    ["gNB", "AMF", "N2 / NGAP"],
-    ["AMF", "SMF", "会话控制"],
-    ["SMF", "UPF", "N4 / PFCP"],
-    ["AMF", "AUSF", "鉴权"],
-    ["AUSF", "UDM", "鉴权数据"],
-    ["UDM", "UDR", "订阅数据"],
-    ["PCF", "SMF", "策略"],
-    ["AMF", "NRF", "服务发现"],
-    ["AMF", "NSSF", "切片选择"],
-  ];
-  let out = `<svg viewBox="0 0 1100 600" role="group" aria-label="控制面架构参考图：所有虚线均为协议职责说明，不代表已观测到实时连接">${defs("control")}<rect x="230" y="20" width="810" height="560" rx="15" fill="#f6f8fc" stroke="#e7edf4"/><text x="250" y="565" class="graph-muted">核心网功能参考 · 实际放置以卡片节点标记为准 · 未采集控制面逐流证据</text>`;
-  refs.forEach(([a, b, label]) => {
-    if (
-      !data.pods.some((p) => p.component === a) ||
-      !data.pods.some((p) => p.component === b)
-    )
-      return;
-    const [x1, y1] = locations[a],
-      [x2, y2] = locations[b];
-    let d, tx, ty;
-    if (y1 === y2) {
-      d = `M${x1 + 150} ${y1 + 35}H${x2 - 7}`;
-      tx = (x1 + 150 + x2) / 2;
-      ty = y1 + 20;
-    } else {
-      const sy = y1 + (y2 > y1 ? 70 : 0),
-        ey = y2 + (y2 > y1 ? -7 : 77),
-        cy = (sy + ey) / 2;
-      d = `M${x1 + 75} ${sy}C${x1 + 75} ${cy},${x2 + 75} ${cy},${x2 + 75} ${ey}`;
-      tx = (x1 + x2) / 2 + 112;
-      ty = (y1 + y2) / 2 + 35;
+const serviceStageNames = Object.freeze({
+  dispatch: "提交服务链容器调度",
+  container: "等待服务链容器就绪",
+  policy: "配置服务链具体参数",
+});
+const networkStages = {
+  decision:"编排决策", validate:"下发前校验", ...serviceStageNames,
+  effective:"核验配置生效", post_verify:"业务核验", replan:"局部重规划",
+};
+
+const net = {
+  live: null, frame: null, replay: false, frames: [], index: 0, error: "", busy: false,
+  filter: "", category: "", timer: null, sequence: null, focus: null,
+  seen: {user:new Set(), control:new Set()}, progress:null, lastPoll:0,
+  jobs:new Map(), currentId:"", scope:"", catalogAt:0,
+  priorPlans:new Map(),
+  request: 0, graph: null, events: [], queue: [], animation: null, layout: "",
+  trace: null, showTrace: true,
+};
+const networkMode = () => ["user", "control"].includes(topologyMode);
+// Empty scope follows the latest live job. A replay pins its ID even if another
+// job starts in a different tab. "*" is the explicit global timeline.
+const selectedJob = () => net.jobs.get(net.scope || net.currentId);
+const networkFrame = () => scopeFrame(net.replay ? net.frame : net.live);
+
+function rememberJob(run, latest = false) {
+  if (!run?.id || !Date.parse(run.startedAt)) return;
+  const known = net.jobs.get(run.id);
+  if (!known && !run.legacy) {
+    // The agent state and the archive can arrive in either order.
+    for (const j of net.jobs.values()) {
+      if (j.legacy && Math.abs(Date.parse(j.startedAt)-Date.parse(run.startedAt)) < 2000) {
+        net.jobs.delete(j.id);
+        if (net.scope === j.id) net.scope = run.id;
+      }
     }
-    out += referencePath(d, "control", label, tx, ty);
+  }
+  if (known?.finishedAt && run.status === "running") return;
+  if (!known || latest) net.jobs.set(run.id, {...known,...run});
+  if (!latest || net.currentId === run.id) return;
+  const previous = net.jobs.get(net.currentId);
+  if (previous && Date.parse(previous.startedAt) > Date.parse(run.startedAt)) return;
+  net.currentId = run.id;
+  if (net.progress?.id !== run.id) net.progress = null;
+  if (!net.replay) {
+    stopNetworkPlay();
+    net.scope = net.filter = net.category = "";
+    net.showTrace = true;
+  }
+}
+
+document.addEventListener("network-jobs", ({detail}) => {
+  detail.forEach((run,i) => rememberJob(run,i === detail.length-1));
+  if (view === "topology" && networkMode() && !net.replay) renderNetwork();
+});
+
+function indexNetworkHistory(entries) {
+  net.catalogAt = Date.now();
+  // The server lists newest first. Repeated snapshots carry the same ID.
+  for (const entry of entries) for (const run of entry.jobs || []) rememberJob(run);
+  // Older archives did not save IDs. Group only identifiable stage-start
+  // boundaries and display them explicitly as time-based legacy records.
+  for (const e of net.live?.events || []) {
+    if (e.jobId || e.plane !== "user" || e.kind !== "planned" || e.source || !/^①/.test(e.title)) continue;
+    const start = capturedAt(e);
+    if (!entries.some(f => !f.jobs && Math.abs(Date.parse(f.at)-start)<1500)) continue;
+    if ([...net.jobs.values()].some(j => Math.abs(Date.parse(j.startedAt)-start)<2000)) continue;
+    rememberJob({id:"legacy-"+e.id,startedAt:e.seenAt || e.at,legacy:true});
+  }
+}
+
+function legacyWindow(run) {
+  const start = Date.parse(run.startedAt);
+  let end = Infinity;
+  for (const next of net.jobs.values()) {
+    const at = Date.parse(next.startedAt);
+    if (at > start) end = Math.min(end,at);
+  }
+  let finished = run.finishedAt ? Date.parse(run.finishedAt)+2000 : Infinity;
+  if (run.legacy || run.retentionState === "reset") {
+    const reset = (net.live?.events || []).filter(e => !e.jobId && e.plane === "control" &&
+      e.kind === "withdrawn" && !e.target && capturedAt(e) >= start && capturedAt(e)<end).map(capturedAt);
+    if (reset.length) finished = Math.min(...reset)+1500;
+  }
+  return at => at >= start && at < Math.min(end,finished);
+}
+
+// Older collectors dropped the graph at completion. Only reuse explicit plan
+// edges from an earlier snapshot of this job, never a title or a traffic edge.
+function rememberPlan(raw) {
+  const job = raw?.job;
+  if (!job || raw.user.chainVersion || job.status !== "running") return;
+  const edges = raw.user.edges.filter(e => e.jobId === job.id && e.kind === "planned");
+  if (!edges.length) return;
+  const ids = new Set(edges.map(e => e.target));
+  const nodes = raw.user.nodes.filter(n => ids.has(n.id)).map(n => {
+    const terminal = raw.user.nodes.find(t => t.id === n.slot);
+    return {...n,ready:null,pod:null,subtitle:"",serviceLabel:terminal?.details?.["业务"]};
   });
-  Object.entries(locations).forEach(([c, [x, y]]) => {
-    const p = data.pods.find((p) => p.component === c);
-    if (p) out += graphCard(p, x, y, 150, 70);
+  net.priorPlans.set(job.id,{at:raw.at,edges,nodes});
+  if (net.priorPlans.size>12) net.priorPlans.delete(net.priorPlans.keys().next().value);
+}
+
+function needsPriorPlan(raw) {
+  const job = raw?.job;
+  return job?.status === "completed" && ["pending_choice","retained"].includes(job.retentionState) &&
+    !raw.user.chainVersion && !raw.user.edges.some(e => e.jobId === job.id) &&
+    !raw.events.some(e => e.jobId === job.id && ["withdrawn","error"].includes(e.kind));
+}
+
+async function loadPriorPlan(raw, entries) {
+  if (!needsPriorPlan(raw) || net.priorPlans.has(raw.job.id)) return;
+  const entry = entries.find(f => f.jobs?.some(j => j.id === raw.job.id && j.status === "running") &&
+    Date.parse(f.at) <= Date.parse(raw.at));
+  if (!entry) return;
+  const {frame} = await networkGet(entry.id);
+  rememberPlan(frame);
+}
+
+function scopeFrame(raw) {
+  const run = selectedJob();
+  if (needsPriorPlan(raw)) {
+    const plan = net.priorPlans.get(raw.job.id);
+    if (plan && Date.parse(plan.at)<=Date.parse(raw.at)) {
+      raw = {...raw,user:{...raw.user,nodes:[...raw.user.nodes,...plan.nodes],edges:[...raw.user.edges,...plan.edges]}};
+    }
+  }
+  if (!raw || !run) return raw;
+  // A poll started just before submission can still return the previous path.
+  if (!net.replay && Date.parse(raw.at) < Date.parse(run.startedAt)) return null;
+  const within = legacyWindow(run);
+  const events = raw.events.filter(e => {
+    if (e.jobId || e.duringJobId) return (e.jobId || e.duringJobId) === run.id;
+    return !raw.snapshotJobs && within(capturedAt(e));
   });
-  return out + "</svg>";
+  const edges = raw.user.edges.filter(e => !e.jobId || e.jobId === run.id);
+  const endpoints = new Set(edges.flatMap(e=>[e.source,e.target]));
+  const nodes = raw.user.nodes.filter(n=>!n.slot || n.id === n.slot || endpoints.has(n.id));
+  return {...raw,events,user:{...raw.user,nodes,edges},withdrawals:raw.events.filter(e =>
+    e.plane === "control" && e.kind === "withdrawn")};
+}
+
+function renderJobOptions() {
+  const sorted = [...net.jobs.values()].sort((a,b)=>Date.parse(b.startedAt)-Date.parse(a.startedAt));
+  const choices = sorted.map(j => {
+    const when = netStamp(j.startedAt);
+    const label = j.legacy ? "旧记录 · "+when :
+      (j.id === net.currentId ? "本次编排" : "历史编排") + " · "+when+" · "+j.id.slice(0,6);
+    return [j.id,label];
+  });
+  const current = selectedJob();
+  const scope = current?.id || "*";
+  choices.push(["*","全部网络事件"]);
+  // A select does not fire change when its current option is picked again.
+  const index = choices.findIndex(([id]) => id === scope);
+  choices.splice(index+1,0,["snapshots",net.replay ? "更新快照" : "查看快照"]);
+  netOptions($("#net-job"),choices,scope);
+  $("#net-job").title = current && !current.legacy ? "Job ID · "+current.id :
+    current ? "旧快照按采集时间分组，无任务编号" : "显示所有任务和独立网络事件";
+}
+
+function eventScopeLabel(e) {
+  if (!selectedJob() && e.duringJobId) return "同期观测 · "+e.duringJobId.slice(0,6);
+  if (!e.jobId && (e.duringJobId || selectedJob())) return "同期观测";
+  if (!selectedJob() && e.jobId) return "任务 "+e.jobId.slice(0,6);
+  return "";
+}
+function networkProgress(frame) {
+  if (net.replay || frame?.replay || net.focus?.history) return null;
+  const progress = net.progress;
+  if (progress && Date.now()-progress.received < 5000 && (!frame?.activity || frame.activity.id === progress.id))
+    return progress.running ? progress : null;
+  return frame?.activity || null;
+}
+
+document.addEventListener("network-progress", ({detail}) => {
+  const changed = net.progress?.id !== detail.id || net.progress?.running !== detail.running ||
+    net.progress?.stage !== detail.stage;
+  if (detail.submitted && detail.running) {
+    // A new live run should open on the current graph even after viewing an archive.
+    stopNetworkPlay();
+    net.request++;
+    net.replay = false;
+    net.scope = "";
+    net.frame = net.live = null;
+    net.filter = net.category = "";
+    net.showTrace = true;
+    if (!networkMode()) setMap("user");
+  }
+  rememberJob(detail,true);
+  net.progress = {...detail,received:Date.now()};
+  if (changed && view === "topology" && networkMode() && !net.replay) {
+    renderNetwork();
+    netPoll();
+  }
+});
+
+function networkEventTitle(e) {
+  if (e.stageId && networkStages[e.stageId]) return networkStages[e.stageId];
+  // Earlier archived stage events only carried a numbered title.
+  if (e.kind !== "planned" || e.source || e.target || !e.title) return e.title;
+  return e.title.replace(/^③ 提交容器调度$/, "③ "+serviceStageNames.dispatch)
+    .replace(/^④ 等待容器就绪.*$/, "④ "+serviceStageNames.container)
+    .replace(/^⑤ 配置业务参数$/, "⑤ "+serviceStageNames.policy);
+}
+const netKinds = { reference: "参考关系", logical: "逻辑出口", planned: "规划", configured: "已配置",
+  query:"只读查询", ready:"健康检查", action:"策略操作", resident:"驻留路径",
+  correlated: "端点活动", observed: "实测", error: "异常", withdrawn: "已撤销" };
+const netStamp = x => new Date(x).toLocaleString("zh-CN", {month:"2-digit",day:"2-digit",
+  hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false});
+function netDirection(item,graph) {
+  const labels = [item.source,item.target].filter(Boolean)
+    .map(id => graph.nodes.find(n => n.id === id)?.label);
+  return labels.every(Boolean) ? labels.join(" → ") : "查看历史证据";
+}
+
+// One row per explicit service path. A shared Pod can back several occurrences
+// without creating a connection between those paths.
+function chainLayout(graph) {
+  const byId = new Map(graph.nodes.map(n=>[n.id,n]));
+  const lanes = [];
+  const used = new Set();
+  for (const entry of graph.edges) {
+    if (entry.source !== "UPF" || !entry.slot) continue;
+    const lane = {nodes:[],links:[],slot:entry.slot,service:entry.service,jobId:entry.jobId};
+    let edge = entry;
+    while (edge) {
+      const node = byId.get(edge.target);
+      if (!node || used.has(node.id) || node.slot !== lane.slot || node.id === node.slot) return null;
+      used.add(node.id);
+      lane.nodes.push(node);
+      lane.links.push(edge);
+      const next = graph.edges.filter(e => e.source === node.id);
+      if (next.length>1) return null;
+      edge = next[0];
+    }
+    const label = lane.nodes[0].serviceLabel || lane.service || "服务链";
+    lane.title = label.startsWith(lane.slot+" ") ? label : lane.slot+" · "+label;
+    lanes.push(lane);
+  }
+  if (!lanes.length) return null;
+  const base = graph.nodes.filter(n => !used.has(n.id));
+  const terminals = base.filter(n => n.id === n.slot);
+  if (base.some(n=>n.id !== n.slot && !["UPF","gNB","DN"].includes(n.id))) return null;
+  const steps = Math.max(...lanes.map(l=>l.nodes.length));
+  const width = Math.max(1000, 222 + (steps+2)*228);
+  const height = Math.max(310,terminals.length*112+48,lanes.length*148+132);
+  const pos = new Map();
+  const x = i => 102 + i*(width-212)/(steps+2);
+  terminals.forEach((n,i)=>pos.set(n.id,{x:x(0),y:height/2+(i-(terminals.length-1)/2)*112}));
+  pos.set("gNB",{x:x(1),y:height/2});
+  pos.set("UPF",{x:x(2),y:height/2});
+  const top=(height-148*lanes.length-108)/2;
+  lanes.forEach((lane,i)=>{
+    const peers = lanes.filter(l=>l.title === lane.title);
+    if (peers.length>1) lane.ordinal = peers.indexOf(lane)+1;
+    lane.x=x(3)-95;
+    lane.y=top+148*i;
+    lane.width=x(2+lane.nodes.length)-x(3)+190;
+    lane.nodes.forEach((n,j)=>pos.set(n.id,{x:x(j+3),y:lane.y+81}));
+  });
+  pos.set("DN",{x:x(3),y:top+148*lanes.length+47});
+  return {width,height,pos,lanes};
+}
+
+function laneHeader(lane, history) {
+  const {x,y,width,links,service,ordinal} = lane;
+  const title = ordinal ? ordinal+" · "+lane.title : lane.title;
+  const states = new Set(links.map(e=>e.kind));
+  const mode = ["observed","configured","resident","planned"].find(k=>states.has(k)) || "reference";
+  const status = {planned:"已规划",configured:"已配置",resident:"已驻留",observed:"已转发",reference:"逻辑关系"}[mode];
+  const description = [title,service && !title.endsWith(service) && service,status].filter(Boolean).join(" · ");
+  return `<g class="chain-lane ${history ? "past" : mode}" transform="translate(${x},${y})" aria-label="${esc(description)}">
+    <title>${esc(description)}</title><rect class="chain-box" width="${width}" height="132" rx="16"/>
+    <text class="chain-title" x="19" y="26">${esc(short(title,width<220 ? 9 : 24))}</text>
+    <circle cx="${width-67}" cy="22" r="3.5"/><text x="${width-16}" y="26" text-anchor="end">${status}</text>
+    </g>`;
+}
+
+// Keep the standard 5GC roles stationary when the direction changes.
+// Unknown roles or interfaces retain the generic graph layout.
+function controlLayout(graph) {
+  const rows = [
+    ["Executor","Assure","PCF","SMF","UPF"],
+    [null,"Gateway","NRF"],
+    ["gNB","AMF","AUSF","UDM","UDR"],
+    [null,null,"NSSF"],
+  ];
+  const pos = new Map();
+  rows.forEach((row,i)=>row.forEach((id,j)=>{
+    if (id) pos.set(id,{x:102+j*242,y:108+i*114});
+  }));
+  if (!graph.nodes.some(n=>n.id==="SMF") || graph.nodes.some(n=>!pos.has(n.id))) return null;
+  return {width:1172,height:510,pos,fixedControl:true};
+}
+
+// Longest-path layers for a DAG. Keep feedback edges but never recurse through a cycle.
+function networkLayout(graph) {
+  if (topologyMode === "user") {
+    const layout = chainLayout(graph);
+    if (layout) return layout;
+  } else {
+    const layout = controlLayout(graph);
+    if (layout) return layout;
+  }
+  const rank = new Map(graph.nodes.map(n => [n.id, 0]));
+  const left = new Set(rank.keys());
+  while (left.size) {
+    let available = [...left].filter(id => !graph.edges.some(e => e.target === id && left.has(e.source)));
+    if (!available.length) available = [left.values().next().value];
+    for (const id of available) {
+      left.delete(id);
+      for (const e of graph.edges) {
+        if (e.source === id && left.has(e.target))
+          rank.set(e.target, Math.max(rank.get(e.target), rank.get(id) + 1));
+      }
+    }
+  }
+  // Align leaf sources with the column before their destination.
+  for (const id of rank.keys()) {
+    const next = graph.edges.filter(e => e.source === id).map(e => rank.get(e.target));
+    if (next.length && !graph.edges.some(e => e.target === id))
+      rank.set(id, Math.max(0, Math.min(...next) - 1));
+  }
+  const columns = Array.from({length: Math.max(0, ...rank.values()) + 1}, () => []);
+  graph.nodes.forEach(n => columns[rank.get(n.id)].push(n));
+  // The same exchange keeps its row ordering, regardless of direction.
+  const width = Math.max(996, columns.length * 244 - 40);
+  const rowHeight = topologyMode === "control" ? 106 : 118;
+  const height = Math.max(316, rowHeight * Math.max(...columns.map(c => c.length)) + 40);
+  const pos = new Map();
+  columns.forEach((col, i) => {
+    const center = n => {
+      const ys = graph.edges.filter(e => e.target === n.id && pos.has(e.source)).map(e => pos.get(e.source).y);
+      return ys.length ? ys.reduce((s,y) => s + y,0) / ys.length : height / 2;
+    };
+    col.sort((a,b) => center(a)-center(b));
+    col.forEach((n,j) => pos.set(n.id, {
+      x: columns.length === 1 ? width/2 : 102 + i * (width-204)/(columns.length-1),
+      y: height/2 + (j-(col.length-1)/2) * Math.min(134, (height-40)/col.length),
+    }));
+  });
+  return {width, height, pos};
+}
+
+// The timeline is cumulative and survives restarts. Only the current graph
+// describes forwarding. Apply withdrawal boundaries before any UI filters.
+const capturedAt = e => Date.parse(e.seenAt || e.at);
+function signalWindow(frame) {
+  const end = Math.max(0, ...(frame.withdrawals || frame.events.filter(e => e.plane === "control" &&
+    e.kind === "withdrawn")).map(capturedAt));
+  const replay = net.replay || frame.replay;
+  const start = Date.parse(networkProgress(frame)?.startedAt) || 0;
+  return e => {
+    const seen = capturedAt(e);
+    if (!(seen > end && Date.parse(e.at) > end)) return false;
+    // Old snapshots lack seenAt. Snapshot clocks and source clocks may differ.
+    if (replay) return true;
+    return e.seenAt && seen >= start && Math.abs(Date.now()-seen) < 12000 &&
+      (e.jobId && e.signalLabel || Math.abs(seen-Date.parse(e.at)) < 15000);
+  };
+}
+
+function orchestrationStages(frame) {
+  const job = selectedJob();
+  if (!job) return [];
+  // Replays must never inherit the final state from a newer live poll.
+  if (frame?.job?.id === job.id && frame.job.stages?.length) return frame.job.stages;
+  if (!net.replay && !frame?.replay && job.stages?.length) return job.stages;
+  return (frame?.events || []).filter(e => e.category === "编排").reverse()
+    .map(e => ({title:networkEventTitle(e), observed:e.seenAt || e.at}));
+}
+
+function stageDetail(frame) {
+  const states = {idle:"待执行",running:"执行中",done:"已完成",fail:"未通过",skip:"已跳过"};
+  const stages = orchestrationStages(frame);
+  const rows = stages.map(s => {
+    const duration = !Number.isFinite(s.elapsedMs) ? "" : " · " +
+      (s.elapsedMs < 1000 ? s.elapsedMs+" ms" : (s.elapsedMs/1000).toFixed(2)+" s");
+    return [networkStages[s.id] || s.title || s.id, s.observed ? netStamp(s.observed) :
+      (states[s.status] || "未知")+duration];
+  });
+  const note = stages[0]?.observed ? "旧快照仅记录采样时看到的阶段，时间为观测时间。" :
+    "阶段状态与耗时来自编排执行记录，独立于网元信令和流量观测。";
+  return `<h2>编排阶段</h2><p class="drawer-description">${note}</p>${dl(rows)}`;
+}
+
+function updateNetworkStatus(frame, stale, history) {
+  const progress = !stale && networkMode() && networkProgress(frame);
+  const tag = $("#net-progress");
+  const stages = networkMode() ? orchestrationStages(frame) : [];
+  tag.hidden = !progress && !stages.length;
+  const result = $("#net-result");
+  result.hidden = !networkMode() || history || !!progress || !net.progress || net.progress.running;
+  if (!result.hidden) result.textContent = (net.progress.passed ? "编排完成" : "编排未通过") + " · 查看结果 →";
+  if (progress) {
+    const count = progress.index && progress.total ? progress.index + "/" + progress.total + " · " : "";
+    const text = count + (networkStages[progress.stage] || "业务编排中");
+    if (tag.textContent !== text) tag.textContent = text;
+  } else if (stages.length) {
+    const done = stages.filter(s => s.status === "done").length;
+    const label = stages.some(s => s.status === "fail") ? "编排未通过" : "编排阶段";
+    tag.textContent = stages[0].observed ? "阶段记录" : label+" "+done+"/"+stages.length;
+  }
+  for (const button of $$("[data-topology]")) {
+    const plane = button.dataset.topology;
+    const notice = button.querySelector(".net-notice");
+    if (!notice) continue;
+    if (!frame || stale || history || !networkMode() || topologyMode === plane) {
+      notice.hidden = true;
+      continue;
+    }
+    const current = signalWindow(frame);
+    const recent = frame.events.filter(e => e.plane === plane && current(e));
+    let label = "";
+    if (plane === "control") {
+      const unseen = e => e.plane === plane && e.kind === "observed" && e.source && e.target &&
+        !net.seen[plane].has(e.id) && frame.control.edges.some(edge => sameEndpoints(edge,e));
+      if (recent.some(unseen)) label = "新信令";
+      else if (recent.some(e => e.kind === "configured")) label = "新回执";
+      else if (recent.some(e => e.httpStatus)) label = "新查询";
+      else if (progress && frame.events.some(e => unseen(e) && e.seenAt &&
+        capturedAt(e) >= Date.parse(progress.startedAt))) label = "可回看";
+    } else if (frame.user.edges.some(e => e.kind === "observed")) label = "已转发";
+    else if (frame.user.edges.some(e => e.kind === "configured")) label = "已配置";
+    else if (frame.user.edges.some(e => e.kind === "planned")) label = "已规划";
+    if (notice.textContent !== label) notice.textContent = label;
+    notice.hidden = !label;
+  }
+}
+
+// Group access records only after filtering by task, terminal and snapshot.
+// Keep each source time available in the evidence drawer.
+function groupQueries(events) {
+  const byResult = new Map(), rows = [];
+  for (const e of events) {
+    if (!e.httpStatus || !e.duringJobId) { rows.push(e); continue; }
+    const key = [e.duringJobId,e.target,e.title,e.httpStatus].join("/");
+    const group = byResult.get(key);
+    if (group) group.times.push(e.at);
+    else {
+      const first = {...e,times:[e.at]};
+      byResult.set(key,first);
+      rows.push(first);
+    }
+  }
+  return rows;
+}
+
+function traceContext(graph, frame, stale) {
+  const bar = $("#net-trace");
+  bar.classList.add("hidden");
+  net.trace = null;
+  const control = topologyMode === "control";
+  const snapshot = net.replay || frame.replay;
+  const progress = networkProgress(frame);
+  if (!control && (stale || snapshot)) return;
+  const signals = net.events.filter(e => e.kind === "observed" && e.source && e.target);
+  let description;
+  if (control) {
+    const current = signalWindow(frame);
+    const linked = signals.filter(e => graph.edges.some(l => sameEndpoints(l,e)));
+    const available = stale && !snapshot ? [] : linked.filter(current);
+    const reviewable = progress ? linked.filter(e => e.seenAt && capturedAt(e) >= Date.parse(progress.startedAt)) : linked;
+    const group = (available.length ? available : reviewable).filter((e,i,list) =>
+      Math.abs(Date.parse(list[0].at)-Date.parse(e.at)) <= 4000).reverse();
+    const latest = group.at(-1);
+    const receipt = net.events.find(e => e.kind === "configured" && (!progress || current(e)) &&
+      graph.nodes.some(n => n.id === e.target));
+    const queries = net.events.filter(e => e.httpStatus && graph.nodes.some(n => n.id === e.target));
+    if (!latest || (!snapshot && !available.length && receipt && current(receipt) && !net.focus?.history)) {
+      const filtered = !receipt && !queries.length && Boolean(net.filter || net.category);
+      const active = Boolean(receipt && !stale && current(receipt));
+      net.trace = {filtered,active};
+      description = receipt ? (active ? "配置回执" : "历史回执")+" · "+netStamp(receipt.at)+" · "+receipt.title
+        : queries.length ? "已观测到网元查询，未确认查询发起方。"
+        : filtered ? "当前筛选没有可关联的信令" : progress ? "等待新的网元信令" : "当前快照尚无可用信令";
+      if (net.filter) description += " · 未标明终端的信令仅在全部业务中显示";
+      if (active && net.showTrace) {
+        graph.nodes = graph.nodes.map(n => n.id === receipt.target
+          ? {...n,receipt:true,details:{...n.details,"配置回执":receipt.title,"回执时间":netStamp(receipt.at)}} : n);
+      }
+    } else {
+      // Grouping by time does not imply that messages belong to one UE.
+      const active = available.length > 0;
+      net.trace = {group,active};
+      const scope = !active ? (progress ? "本轮期间观测到信令" : "上次信令") : snapshot ? "快照内最近信令" : "近期信令";
+      description = scope+" · "+netStamp(latest.at)+"  ·  "+group.length+" 条交互";
+      if (net.showTrace && (active || net.focus?.history)) {
+        const hit = net.focus || latest;
+        graph.edges = graph.edges.map(edge => {
+          if (!sameEndpoints(edge,hit)) return edge;
+          return {...edge, signal:true, at:hit.at, forward:hit.source === edge.source,
+            reverse:hit.target === edge.source, evidence:hit.evidence, sourceType:hit.category,
+            details:{[time(hit.at)]:hit.title}};
+        });
+      }
+    }
+    const recent = queries.filter(e => !stale && current(e));
+    if (recent.length) {
+      net.trace.active = true;
+      if (net.showTrace) graph.nodes = graph.nodes.map(n => {
+        const query = recent.find(e => e.target === n.id);
+        return query ? {...n,query:true,details:{...n.details,"最近查询":query.title,"查询时间":netStamp(query.at)}} : n;
+      });
+    }
+  } else {
+    if (progress) return;
+    if (graph.edges.some(e => ["configured","observed","resident","planned"].includes(e.kind))) return;
+    const latest = signals.find(e => e.source !== e.slot && e.target !== e.slot);
+    if (latest) description = "上次转发 "+netStamp(latest.at)+" · "+(latest.slot || "");
+    else if (net.events.some(e => e.kind === "ready") && selectedJob() && selectedJob().retentionState !== "reset") {
+      description = "网关检查已通过，没有转发回执。";
+    } else return;
+  }
+  if (control && net.focus?.source && net.focus.target) {
+    const e = net.focus;
+    description = [netDirection(e,graph),networkEventTitle(e),e.category].join("  ·  ");
+  }
+  $("#trace-summary").textContent = description;
+  $("#trace-clear").hidden = !net.trace?.filtered;
+  $("#trace-toggle").hidden = !net.trace?.active;
+  $("#trace-toggle").textContent = net.showTrace ? "隐藏高亮" : "显示高亮";
+  $("#trace-toggle").setAttribute("aria-pressed",String(net.showTrace));
+  bar.classList.remove("hidden");
+}
+
+function sameEndpoints(edge,event) {
+  return edge.source === event.source && edge.target === event.target ||
+    edge.source === event.target && edge.target === event.source;
+}
+
+function networkSvg(graph, stale, history) {
+  const {width, height, pos, lanes=[], fixedControl=false} = networkLayout(graph);
+  const focus = net.focus;
+  const control = topologyMode === "control";
+  const colors = { reference:"#a3b3c7", planned:"#7188da", configured:"#477bdc",
+    correlated:"#c48328", observed:history ? "#7953ba" : "#008879", error:"#d45d5d", withdrawn:"#8e9aab",
+    logical:"#396bc4", signal:"#4669c3", resident:"#6481b9" };
+  const marks = Object.entries(colors).map(([kind,color]) =>
+    `<marker id="net-${kind}" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="${color}"/></marker>`).join("");
+  let out = `<svg viewBox="0 0 ${width} ${height}" style="min-width:${width*.78}px" role="group" aria-label="${topologyMode === "user" ? "用户面" : "控制面"}网络拓扑"><defs>${marks}</defs>`;
+  const pulse = (d,color,reverse,repeat) => `<circle r="${control?5:4}" fill="${color}" class="net-pulse"><animateMotion path="${d}" dur="${control?0.73:1.05}s" keyPoints="${reverse ? '1;0' : '0;1'}" keyTimes="0;1" calcMode="linear" repeatCount="${repeat}"/></circle>`;
+  let signalBadge = "";
+  out += lanes.map(lane=>laneHeader(lane,history)).join("");
+  const lit = new Set(), logical = new Set();
+  const forwardEdges = graph.edges.filter(e => e.kind === "observed");
+  for (const e of forwardEdges) {
+    lit.add(e.source);
+    lit.add(e.target);
+  }
+  for (const e of graph.edges) {
+    if (e.kind === "reference" && e.slot && forwardEdges.some(out =>
+      out.source === e.target && out.slot === e.slot && out.service === e.service)) {
+      logical.add(e);
+    }
+    if (e.signal && !focus) { lit.add(e.source); lit.add(e.target); }
+  }
+  graph.edges.forEach((e,i) => {
+    const a = pos.get(e.source), b = pos.get(e.target);
+    const reverse = focus?.source === e.target && focus?.target === e.source;
+    const selected = reverse || (focus?.source === e.source && focus?.target === e.target);
+    const kind = selected ? focus.kind : logical.has(e) ? "logical" : e.signal ? "signal" : e.kind;
+    const color = colors[kind] || colors.reference;
+    const x = a.x + 77, y = b.x - 77, mid = (x+y)/2;
+    const back = b.x <= a.x;
+    let d = back ? `M${a.x} ${a.y-38} Q${mid} 0 ${b.x} ${b.y-38}`
+      : `M${x} ${a.y} C${mid} ${a.y},${mid} ${b.y},${y} ${b.y}`;
+    let labelX = mid, labelY = back ? (a.y+b.y)/4-20 : (a.y+b.y)/2-14;
+    if (fixedControl && e.source==="Assure" && e.target==="SMF") {
+      d = `M${a.x} ${a.y-38} Q${a.x} 30 ${a.x+40} 30 H${b.x-40} Q${b.x} 30 ${b.x} ${b.y-38}`;
+      labelY = 30;
+    } else if (fixedControl && e.source==="AMF" && e.target==="SMF") {
+      d = `M${x} ${a.y-12} Q${x+22} 279 ${x+60} 279 H${b.x-34} Q${b.x} 279 ${b.x} 245 V${b.y+38}`;
+      labelX = b.x;
+      labelY = 212;
+    }
+    if (control && selected) {
+      const name = focus.signalLabel ? focus.signalLabel+" · "+focus.direction : focus.title || e.label;
+      const w = Math.min(224, 28+[...name].reduce((n,c)=>n+(c.charCodeAt(0)>127 ? 13 : 7),0));
+      const sy = labelY === 30 ? 15 : a.y===b.y ? a.y-55 : labelY;
+      signalBadge = `<g class="signal-caption" transform="translate(${labelX},${sy})">
+        <rect x="${-w/2}" y="-14" width="${w}" height="28" rx="8" fill="${color}"/>
+        <text y="4" text-anchor="middle">${esc(short(name,16))}</text></g>`;
+    }
+    const live = !stale && !history && !focus && !e.signal;
+    const trace = ["logical","observed","signal"].includes(kind);
+    const highlight = trace || selected || ["planned","configured","resident"].includes(kind) || (live && (e.forward || e.reverse));
+    const directed = selected || (kind !== "reference" && (!e.reverse || e.forward));
+    const edgeLabel = logical.has(e) ? e.label+" 逻辑出口" : e.label;
+    const showLabel = !(control && selected) && (!lanes.length || !e.jobId || (kind === "reference" && !e.slot));
+    const limit = Math.min(85, Math.max(38,[...edgeLabel].length * 8 + 18));
+    out += `<g class="net-edge ${trace ? 'trace-'+kind : ''}" data-kind="${esc(kind)}" data-detail="network/edges/${i}" tabindex="0" role="button"
+      aria-label="${esc(netDirection(e, graph))} ${esc(e.label)}">
+      <title>${esc(e.evidence)}</title>
+      ${trace ? `<path d="${d}" stroke="${color}" opacity=".11" stroke-width="11" fill="none"/>` : ""}
+      <path d="${d}" stroke="${color}" stroke-width="${highlight ? 3.2 : 1.65}" fill="none"
+        ${["planned","reference","logical"].includes(kind) ? 'stroke-dasharray="5 5"' : ""}
+        ${directed && !reverse ? 'marker-end="url(#net-'+kind+')"' : ""}
+        ${reverse || (!selected && e.reverse) ? 'marker-start="url(#net-'+kind+')"' : ""}/>
+      <path class="net-hit" d="${d}" stroke="transparent" stroke-width="19" fill="none"/>
+      <g ${showLabel ? "" : 'display="none"'} transform="translate(${labelX},${labelY})">
+      <rect x="${-limit/2}" y="-10" width="${limit}" height="20" rx="6" fill="#f6f9fc"/>
+      <text y="4" text-anchor="middle" fill="${highlight ? color : '#526985'}">${esc(edgeLabel)}</text></g>
+      ${selected && kind === "observed" ? pulse(d,color,reverse,1) : ""}
+      ${live && e.forward && kind === "correlated" ? pulse(d,color,false,"indefinite") : ""}
+      ${live && e.reverse ? pulse(d,color,true,"indefinite") : ""}</g>`;
+  });
+  graph.nodes.forEach((n,i) => {
+    const {x,y} = pos.get(n.id);
+    const active = n.receipt || lit.has(n.id) || (focus && [focus.source,focus.target].includes(n.id));
+    const incoming = graph.edges.find(e => e.target === n.id && ["planned","configured","resident"].includes(e.kind));
+    const shared = n.pod && graph.nodes.some(other=>other !== n && other.pod === n.pod && other.service !== n.service);
+    const theme = n.ready === false ? "bad" : active ? "lit" : n.query ? "query" :
+      n.functionId && n.ready ? "ready" : incoming?.kind || (n.slot && n.slot !== n.id ? "function" : n.icon);
+    const info = n.details["隧道下行"];
+    const lane = lanes.find(l=>l.nodes.includes(n));
+    const place = {edge:"边缘",core:"核心"}[n.details["功能位置"]];
+    const caption = lane ?
+      [shared ? "共享" : place,n.ready == null ? "功能 "+String(lane.nodes.indexOf(n)+1).padStart(2,"0") :
+        n.ready ? "已就绪" : "未就绪"].filter(Boolean).join(" · ") :
+      info && parseFloat(info) > 0 ? "↓ " + info : n.subtitle;
+    out += `<g transform="translate(${x-76},${y-37})" class="net-card tone-${esc(theme)}" role="button"
+       tabindex="0" data-detail="network/nodes/${i}" aria-label="${esc(n.label)} ${esc(caption)}">
+       <title>${esc(n.label)} · ${esc(caption)}</title>
+       <rect class="net-tile" width="152" height="74" rx="13"/>
+       <rect x="12" y="18" width="37" height="37" rx="11" fill="var(--tint)"/>
+       <svg x="19.5" y="25.5" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${Object.hasOwn(icons,n.icon) ? icons[n.icon] : icons.box}</svg>
+       <text x="59" y="32" class="net-name">${esc(short(n.label, /[^\x00-\x7f]/.test(n.label) ? 6 : 10))}</text>
+       <text x="59" y="52" class="net-caption">${esc(short(caption,14))}</text>
+       ${n.ready === false ? '<circle cx="139" cy="13" r="3.4" fill="#d95863"/>' : ""}
+       </g>`;
+  });
+  return out + signalBadge + "</svg>";
+}
+
+function netOptions(select, entries, value) {
+  const html = entries.map(([key,text]) => `<option value="${esc(key)}">${esc(text)}</option>`).join("");
+  if (select.dataset.items !== html) {
+    select.innerHTML = html;
+    select.dataset.items = html;
+  }
+  select.value = value;
+}
+function renderNetwork() {
+  const frame = networkFrame(), control = topologyMode === "control";
+  renderJobOptions();
+  const stale = !net.replay && (net.error || !sourceLive() || ageSeconds(frame?.at)>12);
+  const warning = $("#net-warning");
+  const issues = [!net.replay && net.error, ...(frame?.issues || [])].filter(Boolean);
+  if (frame && !net.replay && !frame.replay && !Array.isArray(frame.snapshotJobs)) {
+    issues.push("观测后台仍在运行旧版本，网络事件可能不完整。请在任务结束并处理驻留状态后重启本机观测服务。");
+  } else if (control && frame?.job && !net.replay && !frame.replay &&
+             frame.control.nodes.some(n=>n.id==="SMF") && !frame.control.nodes.some(n=>n.id==="Executor")) {
+    issues.push("当前后台仅采集网元日志和执行摘要。处理驻留业务后重启观测台，新任务即可记录接口信令。");
+  }
+  warning.textContent = issues.join(" · ");
+  warning.classList.toggle("hidden", !issues.length);
+  $("#topology-heading").textContent = control ? "控制面信令" : "用户面业务路径";
+  $("#topology-note").textContent = control ? "虚线表示接口关系，光点表示已观测到的信令方向。" :
+    "点击节点或连线查看观测依据。终端速率为隧道总量。";
+  if (net.replay) $("#topology-note").textContent += " 快照采用本机时间，事件保留来源时间。";
+  if (net.focus && frame && !control) $("#topology-note").textContent = [netStamp(net.focus.at), networkEventTitle(net.focus),
+    netDirection(net.focus,frame[topologyMode])].filter(Boolean).join("  ·  ");
+  $("#net-playback").classList.toggle("hidden", !net.replay);
+  const history = Boolean(net.replay || frame?.replay || net.focus?.history);
+  updateNetworkStatus(frame, stale, history);
+  if (lastDrawer === "network/stages") drawDetail(lastDrawer,true);
+  $("#net-now").classList.toggle("hidden", !(net.replay || net.focus?.history));
+  const badge = $("#net-state");
+  badge.className = "net-state";
+  badge.removeAttribute("title");
+  const map = $("#full-topology");
+  if (!frame) {
+    $("#net-legend").replaceChildren();
+    $("#net-trace").classList.add("hidden");
+    badge.textContent = net.replay ? "历史快照" : "等待观测";
+    map.innerHTML = '<div class="empty-state">暂无可用网络快照</div>';
+    net.graph = null;
+    net.events = [];
+    net.layout = "";
+    $("#net-list").replaceChildren();
+    delete $("#net-list").dataset.key;
+    $("#net-count").textContent = "0";
+    $("#net-sequence").disabled = true;
+    return;
+  }
+  map.classList.toggle("net-history",history);
+  $("#net-legend").classList.toggle("net-history",history);
+  if (history) {
+    badge.textContent = net.replay || frame.replay ? "快照 · " + netStamp(frame.at) : "事件回看";
+    badge.classList.add("history");
+  } else if (stale) badge.textContent = "采样暂停";
+  else {
+    badge.textContent = "实时观测 · " + time(frame.at);
+    badge.classList.add("live");
+    badge.title = "集群基础采样 " + time(frame.observedAt);
+  }
+  const graph = frame[topologyMode];
+  const itemsBySource = [...frame.user.nodes,...frame.events];
+  const slots = [...new Set(itemsBySource.map(n => n.slot).filter(Boolean))].sort();
+  const options = new Map(slots.map(s => [s,frame.user.nodes.find(n => n.id === s)?.details["业务"] || s]));
+  for (const row of itemsBySource) {
+    if (!row.service) continue;
+    const key = row.slot+"/"+row.service;
+    if (options.has(key)) continue;
+    const name = row.serviceLabel || row.service;
+    const duplicate = frame.user.nodes.some(n=>n.slot===row.slot && n.service!==row.service && n.serviceLabel===name);
+    options.set(key, row.slot+" · "+name+(duplicate ? " · "+row.service : ""));
+  }
+  if (net.filter && !options.has(net.filter)) options.set(net.filter,net.filter);
+  netOptions($("#net-filter"), [["","全部业务"],...options], net.filter);
+  const [slot,service] = net.filter.split("/");
+  const match = n => (!slot || !n.slot || n.slot === slot) &&
+    (!service || n.service === service || (!n.service && !n.jobId));
+  const visible = graph.edges.filter(e => match(e) && (!stale || history || (e.kind === "reference" && !e.jobId)));
+  const connected = new Set(visible.flatMap(e => [e.source, e.target]));
+  const nodes = graph.nodes.filter(n => match(n) && (n.slot === n.id || !n.slot || connected.has(n.id)));
+  const ids = new Set(nodes.map(n => n.id));
+  const edges = visible.filter(e => ids.has(e.source) && ids.has(e.target)).map(e => {
+    if (!control && !history && e.kind === "observed" && e.jobId &&
+        ["pending_choice","retained"].includes(net.jobs.get(e.jobId)?.retentionState) &&
+        (!e.at || ageSeconds(e.at)>12)) {
+      return {...e,kind:"resident",label:"驻留",forward:false,reverse:false};
+    }
+    return e;
+  });
+  net.graph = {nodes,edges};
+  if (!control && !history && !stale && !net.focus && edges.some(e=>e.kind==="planned")) {
+    const gateway = frame.events.some(e=>e.kind==="ready" && edges.some(link=>
+      link.kind==="planned" && link.jobId===e.jobId && link.slot===e.slot && (!link.service || link.service===e.service)));
+    $("#topology-note").textContent = gateway ? "网关检查已通过。蓝色虚线表示规划路径，实际转发以回执为准。" :
+      "蓝色虚线表示规划路径，实际转发以回执为准。";
+  }
+  if (!control && !history && !stale && !net.focus && networkProgress(frame)) {
+    $("#topology-note").textContent = edges.some(e => e.kind === "observed") ? "已收到转发回执，点击连线查看依据。" :
+      edges.some(e => e.kind === "configured") ? "引导规则已配置，等待转发回执。" :
+      edges.some(e => e.kind === "planned") ? "蓝色虚线为规划路径，尚未观测到业务转发。" : "等待业务路径或流量观测。";
+  }
+  const all = frame.events.filter(e => e.category !== "编排" && e.plane === topologyMode && (!slot || e.slot === slot) &&
+    (!service || service === e.service));
+  const categories = [...new Set(all.map(e => e.category))].sort();
+  if (net.category && !categories.includes(net.category)) categories.push(net.category);
+  netOptions($("#net-category"), [["","全部事件"],...categories.map(c => [c,c])], net.category);
+  const filtered = all.filter(e => !net.category || e.category === net.category);
+  net.events = groupQueries(filtered);
+  traceContext(net.graph,frame,stale);
+  const signature = JSON.stringify([topologyMode, net.graph, net.focus?.id, !!stale, history]);
+  if (net.layout !== signature) {
+    const selected = document.activeElement?.dataset?.detail;
+    map.innerHTML = networkSvg(net.graph,stale,history);
+    net.layout = signature;
+    applyZoom();
+    if (selected) $$("[data-detail]",map).find(e => e.dataset.detail === selected)?.focus({preventScroll:true});
+  }
+  const kinds = new Set($$(".net-edge",map).map(el => el.dataset.kind));
+  $("#net-legend").innerHTML = ["reference","planned","configured","resident","logical","correlated","signal","observed"].filter(k => kinds.has(k)).map(k =>
+    `<span><i class="line-${k}"></i>${k === "signal" ? "近期信令" : k === "observed" && control ? "选中信令" : netKinds[k]}</span>`).join("") +
+    '<span class="net-tip">拖动画布 · 点击查看详情</span>';
+  $("#net-count").textContent = filtered.length === net.events.length ? filtered.length :
+    filtered.length+" 条 · "+net.events.length+" 组";
+  $("#net-sequence").disabled = !net.events.length;
+  const list = $("#net-list");
+  const items = net.events.map(e => {
+    const direction = netDirection(e, net.graph);
+    const association = eventScopeLabel(e);
+    const count = e.times?.length > 1 ? " × "+e.times.length : "";
+    return `<button class="net-row ${esc(e.kind)} ${e.id === net.focus?.id ? 'selected' : ''}" data-event="${esc(e.id)}">
+      <time title="${esc(e.at)}">${netStamp(e.at)}</time><span class="net-tag">${esc(e.category)}</span>
+      <strong>${esc(networkEventTitle(e)+count)}${association ? `<span class="net-scope">${esc(association)}</span>` : ""}</strong><span class="net-from">${esc(direction || short(e.evidence,32))}</span>
+      <span class="net-evidence" data-detail="network/events/${esc(e.id)}">证据 ${icon("arrow-up-right")}</span></button>`;
+  }).join("") || `<div class="net-empty">${control && net.filter ? "暂无可归属该终端的信令，选择全部业务可查看网元级事件" :
+    !all.length && !net.filter && !frame.snapshotJobs && frame.events.some(e => e.category === "编排") ?
+      "旧版快照未记录该面的网络事件，编排进度见上方阶段记录。" : "暂无匹配的网络事件"}</div>`;
+  if (list.dataset.key !== items) {
+    const prev = document.activeElement?.dataset.event;
+    list.innerHTML = items;
+    list.dataset.key = items;
+    if (prev) list.querySelector(`[data-event="${prev}"]`)?.focus({preventScroll:true});
+  }
+}
+
+function networkDetail(id) {
+  const [,group,key] = id.split("/");
+  if (group === "stages") return stageDetail(networkFrame());
+  const item = group === "events" ? net.events.find(e => e.id === key) : net.graph?.[group]?.[key];
+  const frame = networkFrame();
+  if (!item || !frame) return '<h2>该观测已结束</h2><p>可在历史快照中查找。</p>';
+  const node = group === "nodes";
+  const title = node ? item.label : group === "events" ? networkEventTitle(item) : netDirection(item,net.graph);
+  const detail = node ? item.subtitle : item.evidence;
+  const rows = node ? [["状态",item.ready == null ? "逻辑节点" : item.ready ? "Ready" : "未就绪"]]
+    : [["证据类型", item.httpStatus ? "只读查询" : item.sourceType || (item.signalLabel && item.category) || netKinds[item.kind]],
+       ["关系", netDirection(item,net.graph) || item.slot || "—"],["事件 / 协议",item.category || item.label]];
+  rows.push(["本机快照时间",netStamp(frame.at)],["来源时间",netStamp(item.at || frame.observedAt)],
+    ...Object.entries(item.details || {}));
+  if (item.jobId) rows.push(["Job ID",item.jobId]);
+  if (item.service && !item.details?.["业务标识"]) rows.push(["业务标识",item.service]);
+  if (item.times?.length > 1) rows.push(["查询次数",item.times.length],
+    ["来源时间明细",item.times.map(t => new Date(t).toLocaleTimeString("zh-CN",
+      {hour:"2-digit",minute:"2-digit",second:"2-digit",fractionalSecondDigits:3,hour12:false})).join("、")]);
+  if (group === "events" && !item.jobId && eventScopeLabel(item))
+    rows.push(["归属","同期观测，仅时间吻合，无法确认属于该任务"]);
+  const file = net.replay && net.frames[net.index]?.id;
+  return `<div class="drawer-title"><span class="node-symbol">${icon(item.icon || "activity")}</span>
+    <div><h2>${esc(title)}</h2><p>${frame.replay || group === "events" || net.focus?.history ? "历史证据" : "网络观测"}</p></div></div>
+    <p class="drawer-description">${esc(detail)}</p>${dl(rows)}
+    <p class="freshness-note">快照按本机采集时间排列。网元和本机时钟可能存在偏差。</p>
+    ${file ? `<a class="button subtle drawer-export" href="/api/network/${esc(file)}" download="network-${esc(file)}.json">${icon("download")}导出历史快照</a>` : ""}
+    ${item.pod && !frame.replay && podBy(item.pod) ? detailLink(item.pod,"查看当前 Pod 详情") : ""}`;
+}
+
+function stopNetworkPlay() {
+  clearInterval(net.timer);
+  clearInterval(net.sequence);
+  clearTimeout(net.animation);
+  net.queue = [];
+  net.timer = net.sequence = net.animation = net.focus = null;
+  $("#net-play").textContent = "播放";
+  $("#net-sequence").textContent = "逐条回看";
+}
+function showEvent(e, history = false) {
+  if (!net.replay) net.seen[e.plane].add(e.id);
+  net.focus = {...e, history};
+  renderNetwork();
+  if (net.sequence) {
+    const list = $("#net-list");
+    const selected = list.querySelector(".selected");
+    if (selected) list.scrollTop += selected.getBoundingClientRect().top-list.getBoundingClientRect().top;
+  }
+}
+function nextSignal() {
+  if (!net.queue.length) {
+    net.focus = net.animation = null;
+    if (view === "topology" && networkMode()) renderNetwork();
+    return;
+  }
+  showEvent(net.queue.shift());
+  net.animation = setTimeout(nextSignal, topologyMode==="control" ? 890 : 1200);
+}
+async function networkGet(path) {
+  const r = await fetch("/api/network/"+path, {cache:"no-store",signal:AbortSignal.timeout(5000)});
+  if (!r.ok) throw Error("观测接口 HTTP "+r.status);
+  return r.json();
+}
+async function netPoll() {
+  if (net.busy || view !== "topology" || !networkMode() || net.replay) return;
+  net.lastPoll = performance.now();
+  net.busy = true;
+  try {
+    const {frame:raw,error} = await networkGet("current");
+    net.live = raw;
+    rememberPlan(raw);
+    if (raw?.job === null && !raw.replay && !raw.activity && !net.progress?.running &&
+        Date.parse(raw.at) >= Date.parse(net.jobs.get(net.currentId)?.startedAt)) {
+      net.currentId = "";
+      net.progress = null;
+    }
+    rememberJob(raw?.job || raw?.activity,true);
+    if (raw && !raw.replay && Date.now()-net.catalogAt > 30000) {
+      net.catalogAt = Date.now();
+      networkGet("history").then(async ({entries}) => {
+        indexNetworkHistory(entries);
+        await loadPriorPlan(raw,entries);
+        if (view === "topology" && networkMode() && !net.replay) renderNetwork();
+      }).catch(() => { net.catalogAt = Date.now()-25000; });
+    }
+    const frame = scopeFrame(raw);
+    net.error = error || "";
+    if (frame && !frame.replay && !error && !net.replay && !net.sequence && !net.focus?.history &&
+        view === "topology" && networkMode() && sourceLive() && ageSeconds(frame.at) <= 12) {
+      const [slot,service] = net.filter.split("/");
+      const current = signalWindow(frame);
+      const valid = frame.events.filter(e =>
+        e.plane === topologyMode && e.kind === "observed" && e.source && e.target && current(e) &&
+        (!net.category || net.category === e.category) && (!slot || slot === e.slot) && (!service || service === e.service) &&
+        frame[topologyMode].edges.some(edge => sameEndpoints(edge,e) &&
+          (topologyMode === "control" ? net.showTrace : edge.kind === "observed" && edge.at === e.at)));
+      const ids = new Set(valid.map(e => e.id));
+      // Recheck the current animation and backlog against each new frame.
+      if (net.focus && !ids.has(net.focus.id)) stopNetworkPlay();
+      // Only consume a message when its own plane actually plays it.
+      const seen = net.seen[topologyMode];
+      const retained = new Set(frame.events.map(e => e.id));
+      for (const id of seen) if (!retained.has(id)) seen.delete(id);
+      net.queue = valid.filter(e => !seen.has(e.id)).reverse().slice(0,24);
+      if (net.queue.length && !net.animation) nextSignal();
+    }
+  } catch (err) { net.error = err.message; }
+  finally {
+    net.busy = false;
+    if (view === "topology" && networkMode() && !net.replay) {
+      if ((!net.live || net.error || !sourceLive() || ageSeconds(net.live.at)>12) && !net.focus?.history) stopNetworkPlay();
+      renderNetwork();
+    }
+  }
+}
+async function showFrame(index, opening = null) {
+  const entries = opening?.entries || net.frames;
+  const entry = entries[index];
+  if (!entry) return;
+  const req = ++net.request;
+  try {
+    const {frame} = await networkGet(entry.id);
+    if (needsPriorPlan(frame)) await loadPriorPlan(frame,[...entries].reverse()).catch(()=>{});
+    if (req !== net.request || (!opening && !net.replay)) return;
+    const prior = new Set(networkFrame()?.events.map(e => e.id) || []);
+    const advancing = !opening && net.timer && index === net.index+1;
+    if (opening) {
+      stopNetworkPlay();
+      if (opening.scope !== (selectedJob()?.id || "*")) net.filter = net.category = "";
+      net.scope = opening.scope;
+      net.frames = entries;
+      net.replay = true;
+      $("#net-scrub").max = entries.length-1;
+      netOptions($("#net-frames"), entries.map((f,i) => [i,netStamp(f.at)+" · "+f.label]), index);
+    }
+    net.frame = frame;
+    net.index = index;
+    $("#net-scrub").value = $("#net-frames").value = index;
+    $("#net-position").textContent = (index+1)+" / "+entries.length;
+    renderNetwork();
+    if (advancing && topologyMode === "control" && net.showTrace && net.trace?.active && net.trace.group) {
+      // A snapshot holds cumulative logs. Play each newly captured message only once.
+      net.queue = net.trace.group.filter(e => !prior.has(e.id));
+      if (net.queue.length) nextSignal();
+    }
+    return true;
+  } catch (err) {
+    if (req !== net.request) return;
+    stopNetworkPlay();
+    renderNetwork();
+    toast("快照无法读取，请重新打开回放。");
+  }
+}
+async function openHistory(eventId = null, scope = selectedJob()?.id || "*") {
+  stopNetworkPlay();
+  const req = ++net.request;
+  try {
+    const result = await networkGet("history");
+    if (req !== net.request) return;
+    indexNetworkHistory(result.entries);
+    const job = net.jobs.get(scope);
+    const within = job && legacyWindow(job);
+    const entries = result.entries.filter(f => scope === "*" ||
+      (f.jobs ? f.jobs.some(j => j.id === scope) : within?.(Date.parse(f.at)))).reverse();
+    if (!entries.length) {
+      renderNetwork();
+      return toast(job ? "该任务暂无可用快照，可查看全部网络事件。" : "当前还没有历史快照。");
+    }
+    const target = eventId ? entries.findIndex(f => f.matches?.includes(eventId)) : entries.length-1;
+    if (target < 0) return false;
+    return await showFrame(target,{entries,scope});
+  } catch (err) {
+    if (req === net.request) { renderNetwork(); toast(err.message); }
+  }
 }
 
 function applyZoom() {
   const svg = $("#full-topology > svg");
   if (svg) {
-    svg.style.width = `${zoomLevel * 100}%`;
+    const min = Number(svg.dataset.min || parseFloat(getComputedStyle(svg).minWidth) || 0);
+    svg.dataset.min = min;
+    svg.style.minWidth = "0";
+    const padding = parseFloat(getComputedStyle(svg.parentElement).paddingLeft) * 2;
+    svg.style.width = `${Math.max(min, svg.parentElement.clientWidth - padding) * zoomLevel}px`;
+    svg.style.marginInline = "auto";
     svg.style.maxWidth = "none";
   }
   $("#zoom-label").textContent = `${Math.round(zoomLevel * 100)}%`;
@@ -648,23 +1566,33 @@ function applyZoom() {
 }
 
 function renderTopology() {
-  $("#overview-topology").innerHTML = businessMap("overview", "cnf-agent-compose", true);
+  if (view === "overview") {
+    $("#overview-topology").innerHTML = businessMap("overview", "cnf-agent-compose", true);
+    return;
+  }
+  for (const id of ["net-actions","net-events","net-legend"])
+    $("#"+id).classList.toggle("hidden", !networkMode());
+  $("#net-job").hidden = !networkMode();
+  $(".route-panel").classList.toggle("hidden", topologyMode !== "business");
+  $("#legacy-legend").classList.toggle("hidden",topologyMode !== "business");
+  $("#net-playback").classList.toggle("hidden", !net.replay || !networkMode());
+  $("#net-warning").classList.add("hidden");
+  $("#net-trace").classList.add("hidden");
+  $("#full-topology").classList.toggle("net-canvas",networkMode());
+  $("#path-space-label").classList.toggle("hidden",topologyMode !== "business");
+  $("#topology-namespace-label").classList.toggle("hidden",!["pods","services"].includes(topologyMode));
+  if (networkMode()) return renderNetwork();
+  updateNetworkStatus(null, true, false);
+  net.layout = "";
+  $("#net-state").className="net-state";
+  $("#net-state").textContent="点击查看详情";
+  if (!data) return;
   $("#full-topology").innerHTML =
     topologyMode === "business"
       ? businessMap("full", pathSpace)
       : topologyMode === "pods"
         ? podMap()
-        : topologyMode === "services"
-          ? serviceMap()
-          : controlMap();
-  $("#path-space-label").classList.toggle(
-    "hidden",
-    topologyMode !== "business",
-  );
-  $("#topology-namespace-label").classList.toggle(
-    "hidden",
-    !["pods", "services"].includes(topologyMode),
-  );
+        : serviceMap();
   const spaces = [
     ...new Set(
       data.pods
@@ -688,10 +1616,6 @@ function renderTopology() {
     services: [
       "Service → Pod 的端点绑定",
       "连线来自 Kubernetes EndpointSlice；悬停高亮关联，点击查看端口与就绪状态。绑定不等于实际网络连接。",
-    ],
-    control: [
-      "控制面协议与职责参考",
-      "所有连线均为架构参考，不是实时抓包；卡片绑定当前 Pod，可查看真实放置、资源与状态。",
     ],
   };
   $("#topology-heading").textContent = descriptions[topologyMode][0];
@@ -953,12 +1877,13 @@ function detailLink(id, title, sub = "") {
   return `<button class="drawer-list-button" data-detail="${esc(id)}"><span>${esc(title)}${sub ? `<span class="td-sub"> · ${esc(sub)}</span>` : ""}</span>${icon("arrow-up-right")}</button>`;
 }
 function drawDetail(id, isUpdate = false) {
-  if (!data) return;
+  if (!data && !id.startsWith("network/")) return;
   let html = "";
   const p = podBy(id),
-    n = data.nodes.find((x) => x.id === id),
+    n = data?.nodes.find((x) => x.id === id),
     s = serviceBy(id);
-  if (p) {
+  if (id.startsWith("network/")) html = networkDetail(id);
+  else if (p) {
     const node = nodeFor(p.node);
     const bound = data.services.filter((s) =>
       s.endpoints.some((e) => e.target === p.id),
@@ -1137,7 +2062,7 @@ function drawDetail(id, isUpdate = false) {
     }
     html = `<div class="drawer-title"><span class="node-symbol">${icon(kind === "pvc" ? "database" : kind === "policy" ? "shield" : "box")}</span><div><h2>${esc(kind === "policy" ? "NetworkPolicy" : kind === "pvc" ? "PVC" : r.kind)}</h2><p class="mono">${esc(name)}</p></div></div><p class="drawer-description">${kind === "policy" ? "策略对象及规则可见；实际允许/拒绝效果需要单独连通性验证。" : kind === "pvc" ? "存储卷绑定状态来自 Kubernetes；未执行读写或持久性测试。" : "期望与就绪副本来自 Kubernetes 控制器；不证明应用业务协议正常。"}</p><h3>资源字段</h3><pre class="drawer-code">${esc(JSON.stringify(r, null, 2))}</pre>`;
   }
-  html += `<div class="drawer-divider"></div><p class="freshness-note">观测 ${time(data.observedAt)} · ${relative(data.observedAt)}<br>${state.source === "replay" ? "归档回放；不代表当前集群" : sourceLive() ? "来自真实集群的只读观测" : "观测已过期或数据源不可达；请刷新确认"}</p><a class="button subtle drawer-export" href="/api/export" download>${icon("download")}导出本轮观测</a>`;
+  if (!id.startsWith("network/")) html += `<div class="drawer-divider"></div><p class="freshness-note">观测 ${time(data.observedAt)} · ${relative(data.observedAt)}<br>${state.source === "replay" ? "归档回放；不代表当前集群" : sourceLive() ? "来自真实集群的只读观测" : "观测已过期或数据源不可达；请刷新确认"}</p><a class="button subtle drawer-export" href="/api/export" download>${icon("download")}导出本轮观测</a>`;
   const scroll = $("#detail-drawer").scrollTop;
   const focused = document.activeElement;
   const focusedDetail = focused?.dataset?.detail;
@@ -1263,7 +2188,7 @@ async function poll() {
       if (lastObservation !== data.observedAt) {
         lastObservation = data.observedAt;
         renderCurrent();
-        if (lastDrawer) drawDetail(lastDrawer, true);
+        if (lastDrawer && !lastDrawer.startsWith("network/")) drawDetail(lastDrawer, true);
       } else if (previousBusy && !next.busy && view === "health")
         renderHealth();
     }
@@ -1319,6 +2244,7 @@ document.addEventListener("keydown", (event) => {
   }
   if (
     (event.key === "Enter" || event.key === " ") &&
+    !event.target.closest("button") &&
     event.target.matches("[data-detail],[data-route],[data-traffic-link]") &&
     event.target.tagName !== "BUTTON"
   ) {
@@ -1352,13 +2278,140 @@ $("#run-checks").addEventListener("click", () => {
 });
 $("#expand-topology").addEventListener("click", () => switchView("topology"));
 $("#help-button").addEventListener("click", () => switchView("guide"));
-$$("[data-topology]").forEach((b) =>
-  b.addEventListener("click", () => {
-    topologyMode = b.dataset.topology;
-    $$("[data-topology]").forEach((x) => x.classList.toggle("active", x === b));
-    if (data) renderTopology();
-  }),
-);
+function setNetworkExpanded(value) {
+  $("#topology-view").classList.toggle("net-expanded",value);
+  $("#net-expand").setAttribute("aria-pressed",String(value));
+  document.body.classList.toggle("net-full",value);
+}
+function setMap(mode) {
+  stopNetworkPlay();
+  net.request++;
+  topologyMode = mode;
+  net.showTrace = true;
+  net.category = "";
+  net.filter = "";
+  zoomLevel = 1;
+  $("#full-topology").scrollTo(0,0);
+  if (!networkMode()) { net.replay = false; net.scope = ""; net.frame = null; }
+  $("#other-maps").value = networkMode() ? "" : mode;
+  $$("[data-topology]").forEach(x => x.classList.toggle("active",x.dataset.topology === mode));
+  renderTopology();
+  netPoll();
+}
+$$("[data-topology]").forEach(b => b.onclick = () => setMap(b.dataset.topology));
+$("#other-maps").onchange = e => setMap(e.target.value || "user");
+$("#net-expand").onclick = () => setNetworkExpanded(!document.body.classList.contains("net-full"));
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && $("#detail-drawer").hidden && document.body.classList.contains("net-full"))
+    setNetworkExpanded(false);
+}, true);
+$("#net-category").onchange = e => { stopNetworkPlay(); net.category = e.target.value; renderNetwork(); };
+$("#net-filter").onchange = e => { stopNetworkPlay(); net.filter = e.target.value; renderNetwork(); };
+$("#net-list").onclick = async e => {
+  const row = e.target.closest("[data-event]");
+  if (!row || e.target.closest("[data-detail]")) return;
+  const ev = net.events.find(x => x.id === row.dataset.event);
+  stopNetworkPlay();
+  if (ev) {
+    const hasPair = ev.source && ev.target && net.graph.edges.some(edge => sameEndpoints(edge,ev) &&
+      (topologyMode === "control" || (edge.kind === ev.kind && edge.at === ev.at)));
+    if (!hasPair) {
+      if (topologyMode !== "user" || !ev.source || !ev.target || !await openHistory(ev.id)) {
+        drawDetail("network/events/"+ev.id);
+        return;
+      }
+      toast("已定位到对应的历史快照");
+    }
+    showEvent(ev,true);
+    net.animation = setTimeout(() => { net.focus = net.animation = null; renderNetwork(); }, 3200);
+  }
+};
+function playEvents(events) {
+  const playing = net.sequence;
+  stopNetworkPlay();
+  if (playing || !events.length) return renderNetwork();
+  const step = () => {
+    if (!events.length) { stopNetworkPlay(); renderNetwork(); return; }
+    showEvent(events.shift(),true);
+  };
+  $("#net-sequence").textContent = "停止回看";
+  net.sequence = setInterval(step,1450);
+  step();
+}
+$("#net-sequence").onclick = () => {
+  const signals = topologyMode === "control" ? net.events.filter(e => e.source && e.target &&
+    net.graph.edges.some(edge => sameEndpoints(edge,e))) : [];
+  playEvents((signals.length ? signals : net.events).slice(0,40).reverse());
+};
+$("#trace-toggle").onclick = () => {
+  stopNetworkPlay();
+  net.showTrace = !net.showTrace;
+  renderNetwork();
+};
+$("#trace-clear").onclick = () => {
+  stopNetworkPlay();
+  net.category = net.filter = "";
+  net.showTrace = true;
+  renderNetwork();
+};
+function returnToLive(scope = "") {
+  stopNetworkPlay();
+  net.request++;
+  if (scope !== net.scope) net.filter = net.category = "";
+  net.scope = scope;
+  if (net.replay) net.live = null;
+  net.replay = false;
+  net.frame = null;
+  net.frames = [];
+  renderNetwork();
+  netPoll();
+}
+$("#net-now").onclick = () => returnToLive();
+$("#net-job").onchange = e => {
+  const scope = e.target.value;
+  if (scope === "snapshots") {
+    e.target.value = selectedJob()?.id || "*";
+    return openHistory();
+  }
+  if (scope === "*") return returnToLive("*");
+  if (scope === net.currentId) return returnToLive();
+  openHistory(null,scope);
+};
+$("#net-scrub").oninput = $("#net-frames").onchange = e => {
+  stopNetworkPlay();
+  showFrame(Number(e.target.value));
+};
+$("#net-play").onclick = () => {
+  const playing = net.timer;
+  stopNetworkPlay();
+  if (playing) return renderNetwork();
+  if (net.index >= net.frames.length-1) showFrame(0);
+  $("#net-play").textContent = "暂停";
+  net.timer = setInterval(() => {
+    if (net.animation) return;
+    if (net.index >= net.frames.length-1) stopNetworkPlay();
+    else showFrame(net.index+1);
+  },1500);
+};
+const mapSurface = $("#full-topology");
+let drag = null;
+mapSurface.addEventListener("pointerdown", e => {
+  if (e.button || e.pointerType === "touch" || e.target.closest("[data-detail]")) return;
+  mapSurface.setPointerCapture(e.pointerId);
+  drag = [mapSurface.scrollLeft+e.clientX,mapSurface.scrollTop+e.clientY];
+});
+mapSurface.addEventListener("pointermove", e => {
+  if (drag) mapSurface.scrollTo(drag[0]-e.clientX,drag[1]-e.clientY);
+});
+mapSurface.onlostpointercapture = () => { drag = null; };
+new ResizeObserver(() => { if (mapSurface.clientWidth) applyZoom(); }).observe(mapSurface);
+// Faster refresh only while a live job or dynamic path is visible.
+setInterval(() => {
+  if (view !== "topology" || !networkMode() || net.replay || document.hidden) return;
+  const fast = networkProgress(net.live) || net.live?.user.edges.some(e => ["planned","configured","observed"].includes(e.kind));
+  if (performance.now()-net.lastPoll >= (fast ? 350 : 1400)) netPoll();
+}, 200);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) netPoll(); });
 $("#path-space").addEventListener("change", (e) => {
   pathSpace = e.target.value;
   if (data) renderTopology();

@@ -216,6 +216,25 @@ def _format_perception_details(snapshot: ObservationSnapshot, source_label: str)
     return summary, details
 
 
+def _service_chains(outcome: PlanningOutcome) -> list[dict[str, Any]]:
+    """Expose validated logical order, independent of scheduling waves or UI copy."""
+    if outcome.validation.status != 'passed':
+        return []
+    proposal = outcome.proposal
+    intents = {d.key: d.intent for d in proposal.model_output.intents}
+    chains = []
+    for chain in proposal.model_output.chains:
+        key = chain.intent_key
+        if key not in outcome.validation.preparation_intent_keys:
+            continue
+        intent = intents[key]
+        chains.append(dict(slot=intent.user_slot, service=proposal.service_id_map[key],
+                           label=BUSINESS_LABELS.get(intent.business, intent.business),
+                           steps=[dict(functionId=s.function_id, node=s.node)
+                                  for s in chain.steps if s.activation == 'planned']))
+    return chains
+
+
 def _format_plan_details(outcome: PlanningOutcome) -> tuple[str, list[dict[str, Any]], float]:
     val = outcome.validation
     mo = outcome.proposal.model_output
@@ -1074,6 +1093,12 @@ class OrchestratorWebBackend:
                 'elapsed_ms': orch_ms,
             }
 
+    def _record_signal(self, job_id, row):
+        with self.lock:
+            job = self.jobs.get(job_id)
+            if job is not None:
+                job['controlSignals'] = [*job.get('controlSignals', []), dict(row, seenAt=_utc_now())][-180:]
+
     def _run_live(
         self,
         job_id: str,
@@ -1092,7 +1117,9 @@ class OrchestratorWebBackend:
 
         def on_progress(event: str, payload: dict[str, Any]) -> None:
             nonlocal plan_blocked, blocked_summary, last_p_sum, last_p_det, last_obs_ms
-            if event == 'perceiving':
+            if event == 'control_signal':
+                self._record_signal(job_id, payload)
+            elif event == 'perceiving':
                 self._update_stage(job_id, 'decision', status='running', summary='正在采集三节点与功能状态并生成方案…', phase='decision')
             elif event == 'perceived':
                 last_obs_ms = float(payload.get('obs_ms') or 0.0)
@@ -1109,6 +1136,8 @@ class OrchestratorWebBackend:
 
                 ok = outcome.validation.status == 'passed' and bool(outcome.validation.preparation_intent_keys)
                 if ok:
+                    with self.lock:
+                        self.jobs[job_id]['serviceChains'] = _service_chains(outcome)
                     self._update_stage(job_id, 'validate', status='done', summary=val_sum, elapsed_ms=val_ms, details=val_det, topo_load=est_load)
                     self._update_stage(job_id, 'dispatch', status='running', summary='正在转译 DAG 波次并向 K8s 提交调度请求…', phase='dispatch')
                 else:
@@ -1457,7 +1486,9 @@ class OrchestratorWebBackend:
         if cfg_p.is_file():
             k8s_drv = K8sRuntimeDriver(kubeconfig_path=cfg_p)
 
-        reset_res = reset_live_environment(k8s_driver=k8s_drv, scale_down_containers=(k8s_drv is not None))
+        reset_res = reset_live_environment(
+            k8s_driver=k8s_drv, scale_down_containers=(k8s_drv is not None),
+            on_signal=(lambda row: self._record_signal(job_id, row)) if isinstance(job_id, str) else None)
         with self.lock:
             for jid in self.session_job_ids:
                 j = self.jobs.get(jid)

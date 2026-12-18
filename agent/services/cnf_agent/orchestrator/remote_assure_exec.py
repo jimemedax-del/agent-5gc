@@ -31,6 +31,97 @@ def _release_packages(path: Path) -> tuple[str, str] | None:
                  if (path / rel / 'assure_instance.py').is_file()), None)
 
 
+TRACE_OPS = frozenset(('binding', 'state', 'pre-assess', 'reuse-check', 'apply', 'post-assess',
+                       'withdraw', 'release-binding', 'health', 'recheck', 'session', 'policy',
+                       'create', 'pfcp-install', 'pfcp-remove'))
+
+
+class ControlTrace:
+    """Emit metadata only. The controller consumes stderr while stdout stays one JSON result."""
+
+    def __init__(self, enabled):
+        self.enabled = enabled
+        self.serial = 0
+
+    def emit(self, op, phase, index=-1, *, at=None, status=None):
+        if not self.enabled:
+            return
+        try:
+            row = dict(op=op, phase=phase, index=index, seq=self.serial, status=status,
+                       at=at or datetime.now(timezone.utc).isoformat())
+            print('CNF-CONTROL ' + json.dumps(row, separators=(',', ':')), file=sys.stderr, flush=True)
+        except Exception:
+            self.enabled = False
+
+    def receipts(self, store, result, op, index):
+        """Follow only direct receipts of this call. Never walk a reused policy's old installation."""
+        refs = list(result.get('evidence_refs') or [])
+        if result.get('session_evidence_ref'):
+            refs.append(result['session_evidence_ref'])
+        for policy in (result.get('result') or {}).get('policies', []):
+            refs.extend(policy.get('evidence_refs') or [])
+        for ref in list(dict.fromkeys(refs))[:32]:
+            try:
+                record = store.get(ref)
+                kind, body = record.get('version'), record.get('content', {})
+                if kind == 'r3-smf-pdu-context-observation-v1':
+                    self.emit('session', 'reply', index, at=body['observed_at'], status=body['response']['status'])
+                elif kind == 'r3-native-policy-observation-v1':
+                    self.emit('policy', 'reply', index, at=body['observed_at'], status=body['pcf_response']['status'])
+                elif kind == 'r3-native-installed-policy-v1' and op == 'apply':
+                    self.wire(store, record, body, index, False)
+                elif kind == 'r3-native-policy-withdrawal-v1' and op in ('apply', 'withdraw'):
+                    policy = store.get(body['policy_ref'], 'r3-native-installed-policy-v1')
+                    self.wire(store, record, policy['content'], index, True)
+            except Exception:
+                # Missing/older receipt formats must never change the business result.
+                continue
+
+    def wire(self, store, record, policy, index, removal):
+        expected = policy['wire']
+        for ref in record['evidence_refs']:
+            child = store.get(ref)
+            data = child.get('content', {})
+            if child.get('version') == 'r3-native-pcf-create-response-v1' and not removal:
+                if data['attempt_ref'] == policy['attempt_ref']:
+                    self.emit('create', 'reply', index, at=data['observed_at'], status=data['response']['status'])
+            if child.get('version') != 'r3-native-pfcp-wire-evidence-v1':
+                continue
+            for req in data['messages']:
+                if req['type'] != 52 or not req.get('accepted') or req.get('seid') != expected['seid']:
+                    continue
+                if removal:
+                    if not set(req.get('removed_pdr_ids', [])).intersection(p['pdr_id'] for p in expected['pdrs']):
+                        continue
+                elif req['sequence'] != expected['sequence']:
+                    continue
+                reply = req.get('response') or {}
+                if (reply.get('type') != 53 or reply.get('cause') != 1
+                        or reply.get('sequence') != req['sequence'] or not reply.get('observed_at')):
+                    continue
+                code = 'pfcp-remove' if removal else 'pfcp-install'
+                self.emit(code, 'send', index, at=req['observed_at'])
+                self.emit(code, 'reply', index, at=reply['observed_at'])
+
+    def request(self, opener, req, timeout, op, store, index=-1):
+        self.serial += 1
+        self.emit(op, 'send', index)
+        try:
+            with opener.open(req, timeout=timeout) as resp:
+                result = json.loads(resp.read().decode('utf-8'))
+                status = resp.status
+        except Exception as exc:
+            self.emit(op, 'error', index, status=getattr(exc, 'code', None))
+            raise
+        self.emit(op, 'reply', index, status=status)
+        if self.enabled and op not in ('health', 'recheck'):
+            try:
+                self.receipts(store, result, op, index)
+            except Exception:
+                pass
+        return result
+
+
 def run_remote(cfg: dict) -> dict:
     os.environ.setdefault('KUBECONFIG', cfg['remote_kubeconfig'])
 
@@ -56,7 +147,9 @@ def run_remote(cfg: dict) -> dict:
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     api = cfg['assure_url'].rstrip('/')
 
-    def post_json(path: str, body: dict) -> dict:
+    trace = ControlTrace(cfg.get('control_trace', False))
+
+    def post_json(path: str, body: dict, *, op=None, item=None) -> dict:
         req = urllib.request.Request(
             api + path,
             data=json.dumps(body, ensure_ascii=False).encode('utf-8'),
@@ -64,16 +157,15 @@ def run_remote(cfg: dict) -> dict:
             headers={'Content-Type': 'application/json'},
         )
         try:
-            with opener.open(req, timeout=120) as resp:
-                return json.loads(resp.read().decode('utf-8'))
+            index = item.get('trace_index', -1) if item else -1
+            return trace.request(opener, req, 120, op or path[1:], store, index)
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode('utf-8', errors='replace')
             raise RuntimeError(f'POST {path} -> HTTP {exc.code}: {detail}') from None
 
-    def get_url_json(url: str, timeout_s: float = 10.0) -> dict:
+    def get_url_json(url: str, op: str, timeout_s: float = 10.0) -> dict:
         req = urllib.request.Request(url, method='GET')
-        with opener.open(req, timeout=timeout_s) as resp:
-            return json.loads(resp.read().decode('utf-8'))
+        return trace.request(opener, req, timeout_s, op, store)
 
     store, _descriptor, profile, engine = load(cfg['assure_state_dir'])
     foundation_classes = sorted(c['class_id'] for c in store.get(engine.foundation_ref)['content']['classes'])
@@ -244,7 +336,7 @@ def run_remote(cfg: dict) -> dict:
         return store.put({**projection, 'execution_context_ref': ctx['ref']})
 
     def invoke_assure(item: dict, binding: dict, session: dict, label: str, mode: str) -> tuple[dict, dict]:
-        state = post_json('/state', {'binding_ref': binding['ref'], 'service_id': item['service_id']})
+        state = post_json('/state', {'binding_ref': binding['ref'], 'service_id': item['service_id']}, item=item)
         src = store.put({
             'version': 'r3-assure-test-targets-v1', 'basis_ref': basis['ref'],
             'bandwidth_targets': [{'direction': 'downlink', 'min_mbps': item['min_mbps'], 'max_mbps': item['max_mbps']}],
@@ -267,7 +359,7 @@ def run_remote(cfg: dict) -> dict:
             'policy_base_state': state['state']['state'], 'expected_policy_refs': state['expected_policy_refs'],
         }
         call = dispatch_call(proj, binding, state, 'install_policy') if mode == 'apply' else store.put({**proj, 'execution_context_ref': None})
-        return call, post_json('/invoke', call)
+        return call, post_json('/invoke', call, op=label, item=item)
 
     policy_adjust_ms = 0.0
     config_effective_ms = 0.0
@@ -286,7 +378,7 @@ def run_remote(cfg: dict) -> dict:
         t_policy_start = time.perf_counter()
         steer_url = cfg.get('steer_url')
         if steer_url and cfg.get('steer_targets'):
-            s_health = get_url_json(steer_url.rstrip('/') + '/healthz')
+            s_health = get_url_json(steer_url.rstrip('/') + '/healthz', 'health')
             s_inst = s_health.get('instance') or {}
             if s_inst.get('state') != 'ready':
                 raise RuntimeError('业务引导网关未处于 ready 状态')
@@ -301,7 +393,8 @@ def run_remote(cfg: dict) -> dict:
                 })
 
         capacity_kbps = before['observation']['content']['capacity_kbps']
-        for item in cfg['targets']:
+        for index, target in enumerate(cfg['targets']):
+            item = dict(target, trace_index=index)
             matching = [s for s in sessions if s['body']['Supi'] == item['supi']]
             if len(matching) != 1:
                 raise ValueError('未能定位唯一活跃 PDU 会话: ' + item['supi'])
@@ -371,7 +464,7 @@ def run_remote(cfg: dict) -> dict:
                     'service_id': item['service_id'],
                     'sm_context_urn': session['sm_context_urn'],
                     'basis_ref': basis['ref'],
-                })
+                }, item=item)
                 binding['service_id'] = item['service_id']
                 new_bindings.append((item, binding, session))
 
@@ -414,7 +507,7 @@ def run_remote(cfg: dict) -> dict:
             step_records[idx]['verified_installed'] = True
 
         if steer_url and cfg.get('steer_targets'):
-            s_recheck = get_url_json(steer_url.rstrip('/') + '/healthz')
+            s_recheck = get_url_json(steer_url.rstrip('/') + '/healthz', 'recheck')
             if (s_recheck.get('instance') or {}).get('state') != 'ready':
                 raise ValueError('生效核验阶段业务引导网关未就绪')
 

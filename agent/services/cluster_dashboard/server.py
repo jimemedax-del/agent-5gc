@@ -12,8 +12,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from .model import build
+from .network_observation.api import Observer
 from services.cnf_agent.runtime.configuration import runtime_configuration
-from services.cnf_agent.orchestrator.web_backend import JOB_ID_RE, MAX_VIDEO_BYTES, OrchestratorWebBackend
+from services.cnf_agent.orchestrator.web_backend import JOB_ID_RE, MAX_VIDEO_BYTES, NF_LABELS, OrchestratorWebBackend
 
 ROOT = Path(__file__).resolve().parent
 
@@ -36,6 +37,7 @@ class Store:
         self.completed_attempt = 0
         self.started_at = dt.datetime.now(dt.timezone.utc).isoformat()
         self.agent = OrchestratorWebBackend(enabled=source != 'replay')
+        self.observer = Observer(self, runtime_configuration(), NF_LABELS)
 
     def collect(self):
         with self.lock:
@@ -145,6 +147,9 @@ def handler(store, port):
             if not self.permitted():
                 return self.send(403, {'error': '仅允许本机同源访问'})
             path = urlsplit(self.path).path
+            network = re.fullmatch(r'/api/network/(current|history|[a-f0-9]{24})', path)
+            if network:
+                return self.send(*store.observer.get(network[1]))
             if path == '/api/agent/state':
                 return self.send(200, store.agent.state())
             if path == '/api/agent/k8s':
@@ -256,10 +261,16 @@ def main():
     if args.source == 'replay' and not args.snapshot_file:
         parser.error('replay 必须指定 --snapshot-file')
     store = Store(args.source, args.ssh_host, args.interval, args.snapshot_file)
-    server = ThreadingHTTPServer(('127.0.0.1', args.port), handler(store, args.port))
+    serve(store, args.port)
+
+
+def serve(store, port):
+    """Start the local listener and collectors for an initialized dashboard."""
+    server = ThreadingHTTPServer(('127.0.0.1', port), handler(store, port))
     thread = threading.Thread(target=store.loop, name='cluster-collector', daemon=True)
     thread.start()
-    print(f'CNF 观测台 http://127.0.0.1:{args.port} · {args.source} · {args.interval}s · Ctrl+C 停止', flush=True)
+    store.observer.start()
+    print(f'CNF 观测台 http://127.0.0.1:{port} · {store.source} · {store.interval}s · Ctrl+C 停止', flush=True)
     try:
         server.serve_forever(poll_interval=0.3)
     except KeyboardInterrupt:

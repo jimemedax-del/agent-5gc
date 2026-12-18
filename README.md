@@ -59,4 +59,6 @@
 
 迁移时使用 `agent/` 的正式源码与配置模板，重新建立环境并配置目标连接；已有 `.venv/`、`config/runtime.local.json`、`config/model.local.json`、`config/kubeconfig.yaml` 和 `var/` 是本机环境／状态，不应作为通用交付配置。当前阶段仅维护和运行 `agent/`，不保留 `dist/` 交付副本或打包入口。
 
-本阶段统一在 `agent/config/model.local.json` 填写 `api_key`，无需设置模型环境变量；模板为 `agent/config/model.example.json`。集群认证放入 `agent/config/kubeconfig.yaml`，SSH 主机模板保存在 `.ssh/config`，仅该模板允许纳入版本管理，私钥及本机环境继续忽略。新电脑安装项、凭证位置和启动步骤见[新电脑安装与配置](docs/环境与观测台.md#新电脑安装与配置)。目标集群的功能 release／state 路径须与实际部署对应，实现边界见[实施方案](docs/实施方案.md#正式源码入口归位2026-12-01)。
+在本机 `agent/config/model.local.json` 填写 `api_key`。公开模板 `agent/config/model.example.json` 的 `api_key` 必须保持为空字符串。每次新克隆后，在仓库根目录运行 `python scripts/guard-api-keys.py --install` 安装本地 Git 检查，拦截误提交的本机配置、非空模板密钥和常见 API 密钥格式。检查覆盖暂存内容和待推送的中间提交，已有其他同名钩子时会停止安装。
+
+集群认证放入 `agent/config/kubeconfig.yaml`，SSH 主机模板保存在 `.ssh/config`，仅该模板允许纳入版本管理，私钥及本机环境继续忽略。新电脑安装项、凭证位置和启动步骤见[新电脑安装与配置](docs/环境与观测台.md#新电脑安装与配置)。目标集群的功能 release／state 路径须与实际部署对应，实现边界见[实施方案](docs/实施方案.md#正式源码入口归位2026-12-01)。

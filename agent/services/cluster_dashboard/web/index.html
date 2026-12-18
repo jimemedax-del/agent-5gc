@@ -188,13 +188,21 @@
         <section id="topology-view" class="view" aria-label="网络拓扑">
           <div class="topology-toolbar panel">
             <div class="segmented topology-tabs">
-              <button class="active" data-topology="business">业务路径</button
-              ><button data-topology="pods">Pod 放置</button
-              ><button data-topology="services">服务绑定</button
-              ><button data-topology="control">控制面参考</button>
+              <button class="active" data-topology="user"><span data-icon="route"></span>用户面<span class="net-notice" hidden></span></button>
+              <button data-topology="control"><span data-icon="network"></span>控制面<span class="net-notice" hidden></span></button>
             </div>
+            <select id="other-maps" aria-label="其他拓扑">
+              <option value="">其他视图</option>
+              <option value="business">代理路径</option>
+              <option value="pods">Pod 放置</option>
+              <option value="services">服务绑定</option>
+            </select>
             <div class="toolbar-right">
-              <label class="select-label" id="path-space-label"
+              <div class="net-actions" id="net-actions">
+                <select id="net-filter" aria-label="终端与业务筛选"><option value="">全部业务</option></select>
+                <button class="button subtle hidden" id="net-now" type="button">返回实时</button>
+              </div>
+              <label class="select-label hidden" id="path-space-label"
                 >业务环境<select id="path-space">
                   <option value="cnf-agent-compose">Agent 组合链 · cnf-agent-compose</option>
                 </select></label
@@ -216,21 +224,39 @@
                   aria-label="重置画布缩放与位置"
                   data-icon="maximize"
                 ></button>
+                <button class="icon-button" id="net-expand" title="切换全屏" aria-label="切换全屏" aria-pressed="false">⛶</button>
               </div>
             </div>
+          </div>
+          <div class="net-playback hidden" id="net-playback">
+            <button class="button" id="net-play">播放</button>
+            <input type="range" min="0" max="0" value="0" id="net-scrub" aria-label="快照时间轴" />
+            <select id="net-frames" aria-label="选择快照"></select>
+            <span id="net-position"></span>
           </div>
           <div class="panel full-topology-panel">
             <div class="panel-header">
               <div>
-                <h2 id="topology-heading">业务路径与功能关系</h2>
-                <p id="topology-note">
-                  橙色为前段端点活动关联，绿色为代理实测；点击连线查看依据与采样范围。
-                </p>
+                <div class="net-heading"><h2 id="topology-heading">用户面业务路径</h2>
+                  <button id="net-progress" type="button" data-detail="network/stages" title="查看编排阶段与耗时" hidden></button>
+                  <button type="button" id="net-result" data-go="agent" hidden></button>
+                </div>
+                <p id="topology-note">正在获取网络观测…</p>
               </div>
-              <span class="label quiet">可点击查看证据</span>
+              <div id="net-context">
+                <select id="net-job" aria-label="编排任务与网络事件范围"><option value="*">全部网络事件</option></select>
+                <span class="net-state" id="net-state" role="status">等待采集</span>
+              </div>
+            </div>
+            <div id="net-trace" class="hidden">
+              <span data-icon="clock"></span><span id="trace-summary"></span>
+              <button id="trace-clear" type="button" hidden>查看全部信令</button>
+              <button id="trace-toggle" type="button" aria-pressed="true">隐藏高亮</button>
             </div>
             <div id="full-topology" class="full-map"></div>
-            <div class="map-legend">
+            <div id="net-warning" class="hidden" role="status"></div>
+            <div class="net-legend" id="net-legend"></div>
+            <div class="map-legend hidden" id="legacy-legend">
               <span
                 ><i class="legend-line reference"></i>参考 / 空闲 / 缺测</span
               ><span><i class="legend-line correlated"></i>端点活动关联</span><span><i class="legend-line config"></i>配置 / 端点关系</span
@@ -239,7 +265,15 @@
               >
             </div>
           </div>
-          <section class="panel route-panel">
+          <details class="panel net-events" open id="net-events">
+            <summary><span data-icon="activity"></span>网络事件 <span id="net-count"></span></summary>
+            <div class="net-event-tools">
+              <select id="net-category" aria-label="事件类别"><option value="">全部事件</option></select>
+              <button id="net-sequence" class="button">逐条回看</button>
+            </div>
+            <div id="net-list"></div>
+          </details>
+          <section class="panel route-panel hidden">
             <div class="panel-header">
               <div>
                 <h2>代理监听与转发</h2>
